@@ -370,3 +370,23 @@ def test_check_pdl_ok(requests_mock):
     _token(requests_mock)
     requests_mock.get(f"{apiDirect.CONTRACT_SUMMARY_URL}/{PRM}", json={"segments": []})
     apiDirect.check_pdl(CLIENT_ID, SECRET, VERSION, PRM)
+
+
+def test_error_detail_logged_without_token(requests_mock, caplog):
+    _token(requests_mock)
+    requests_mock.get(
+        f"{apiDirect.MEASURES_URL}/consommation_quotidienne",
+        status_code=500,
+        json={"error": "technical_error", "error_description": "Erreur SI"},
+    )
+    answer = apiDirect.fetch(
+        "daily_consumption",
+        {"type": "daily_consumption", "usage_point_id": PRM,
+         "start": "2026-12-01", "end": "2026-12-02"},
+        PRM, CLIENT_ID, SECRET, VERSION,
+    )
+    assert answer["error_code"] == 500
+    assert "/mesures/v3/consommation_quotidienne" in caplog.text
+    assert "'dateDebut': '2026-12-01'" in caplog.text
+    assert "Erreur SI" in caplog.text
+    assert "jeton" not in caplog.text and SECRET not in caplog.text

@@ -174,6 +174,18 @@ def _authorized_call(
     return response
 
 
+def _log_error(url: str, params: Any, status: int, body: Any) -> None:
+    """Détail d'une erreur Enedis dans le journal (adresse, paramètres et
+    réponse ; jamais le jeton ni le secret)."""
+    _LOGGER.warning(
+        "Enedis %s %s : HTTP %s, %s",
+        url.replace(BASE_URL, ""),
+        params or "",
+        status,
+        str(body)[:300],
+    )
+
+
 def http_error_answer(status: int, body: Any, measure: bool = True) -> dict[str, Any]:
     """Erreur HTTP Enedis → réponse d'erreur lue par l'intégration."""
     code = message = None
@@ -297,6 +309,7 @@ def fetch(
         return apiV2.error_answer(500, f"Jeton Enedis indisponible : {exc}")
     body = _json(response)
     if response.status_code >= 400:
+        _log_error(url, params, response.status_code, body)
         return http_error_answer(response.status_code, body)
     if not isinstance(body, dict):
         return apiV2.error_answer("UNKERROR_DIRECT", "Réponse inattendue d'Enedis")
@@ -309,6 +322,7 @@ def _fetch_contract(pdl, client_id, secret, version, timeout) -> dict[str, Any]:
     )
     body = _json(response)
     if response.status_code >= 400:
+        _log_error(f"{CONTRACT_SUMMARY_URL}/{pdl}", None, response.status_code, body)
         return http_error_answer(response.status_code, body, measure=False)
     if not isinstance(body, dict):
         return apiV2.error_answer("UNKERROR_001", "Contrat illisible")
@@ -322,6 +336,8 @@ def _fetch_contract(pdl, client_id, secret, version, timeout) -> dict[str, Any]:
         comptage = _json(response)
         if not isinstance(comptage, dict):
             comptage = None
+    else:
+        _log_error(f"{COMPTAGE_URL}/{pdl}", None, response.status_code, _json(response))
     return contract_to_v5(body, comptage, pdl)
 
 

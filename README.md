@@ -296,6 +296,9 @@ data:
 
 ## Historique des versions
 
+**3.2.2** mise en place d'une entrée sans attendre la première mise à jour
+(elle se fait en arrière-plan) ; détail des erreurs Enedis dans le journal
+
 **3.2.1** accès direct Enedis : saisie manuelle des PRM quand Enedis n'en
 liste aucun, lecture plus tolérante de la liste et réponse décrite dans le
 journal
