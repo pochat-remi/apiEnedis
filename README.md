@@ -263,6 +263,9 @@ data:
 
 ## Historique des versions
 
+**3.1.2** capteurs Tempo et EcoWatt sans erreur tant que leurs données
+ne sont pas arrivées
+
 **3.1.1** reprise de l'ancienne configuration lors de l'ajout de
 l'intégration (elle n'était pas déclenchée au redémarrage)
 
