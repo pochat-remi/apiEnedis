@@ -3,33 +3,101 @@
     "config": {
         "step": {
             "user": {
+                "title": "Compte MyElectricalData",
+                "description": "myEnedis récupère vos données Linky via www.v2.myelectricaldata.fr. Créez-y un compte, partagez votre ou vos PDL depuis votre espace Enedis, puis copiez votre clé API.",
                 "data": {
-                    "serviceEnedis": "serviceEnedis",
-                    "token": "Votre Token",
-                    "code": "Votre Code",
-                    "hc_cout": "prix HC ( ex : 0.01 )",
-                    "hp_cout": "prix HP ( ex : 0.01 )",
-                    "heuresCreusesON": "Cocher si vous avez des heures creuses",
-                    "heures_creuses": "heures creuses, exemple : [['00:00','05:00'], ['22:00', '24:00']]"
+                    "token": "Clé API (secret client)"
                 },
-                "title": "MyEnedis configuration"
+                "data_description": {
+                    "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
+                }
+            },
+            "pdls": {
+                "title": "PDL à suivre",
+                "description": "Chaque PDL coché devient un appareil avec ses propres capteurs.",
+                "data": {
+                    "pdls": "PDL"
+                }
+            },
+            "pdl_settings": {
+                "data": {
+                    "hc_cout": "Prix du kWh en heures creuses (€)",
+                    "hp_cout": "Prix du kWh en heures pleines (€)",
+                    "heuresCreusesON": "J'ai un contrat heures pleines / heures creuses",
+                    "heures_creuses": "Plages heures creuses (facultatif)"
+                },
+                "data_description": {
+                    "heures_creuses": "Vide : plages lues dans votre contrat Enedis. Sinon, par exemple [['00:00','05:00'], ['22:00','24:00']]"
+                },
+                "title": "Réglages du PDL",
+                "description": "PDL {pdl}"
+            },
+            "reauth_confirm": {
+                "title": "Nouvelle clé MyElectricalData",
+                "description": "myEnedis utilise désormais www.v2.myelectricaldata.fr : l'ancien jeton ne fonctionne plus. Saisissez la clé API du compte qui donne accès à : {pdls}. Vos capteurs et leur historique sont conservés.",
+                "data": {
+                    "token": "Clé API (secret client)"
+                },
+                "data_description": {
+                    "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
+                }
             }
+        },
+        "error": {
+            "invalid_auth": "Clé API refusée par MyElectricalData",
+            "cannot_connect": "MyElectricalData est injoignable, réessayez plus tard",
+            "no_pdl": "Aucun PDL actif sur ce compte MyElectricalData",
+            "no_pdl_selected": "Choisissez au moins un PDL",
+            "pdl_not_in_account": "Ce compte MyElectricalData ne donne pas accès à tous les PDL de cette entrée",
+            "invalid_price": "Prix invalide (exemple : 0.2068)",
+            "invalid_offpeak": "Format invalide (exemple : [['00:00','05:00'], ['22:00','24:00']])"
+        },
+        "abort": {
+            "already_configured": "Tous les PDL de ce compte sont déjà suivis",
+            "reauth_successful": "Clé API mise à jour"
         }
     },
     "options": {
         "step": {
             "init": {
+                "title": "Compte MyElectricalData",
+                "description": "Laissez la clé vide pour garder la clé actuelle.",
                 "data": {
-                    "serviceEnedis": "serviceEnedis",
-                    "token": "Votre Token",
-                    "code": "Votre Code",
-                    "hc_cout": "prix HC ( ex : 0.01 )",
-                    "hp_cout": "prix HP ( ex : 0.01 )",
-                    "heuresCreusesON": "Cocher si vous avez des heures creuses",
-                    "heures_creuses": "heures creuses, exemple : [['00:00','05:00'], ['22:00', '24:00']]"
+                    "token": "Nouvelle clé API (facultatif)"
                 },
-                "title": "MyEnedis Options"
+                "data_description": {
+                    "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
+                }
+            },
+            "pdls": {
+                "title": "PDL à suivre",
+                "description": "Les capteurs d'un PDL décoché sont retirés.",
+                "data": {
+                    "pdls": "PDL"
+                }
+            },
+            "pdl_settings": {
+                "data": {
+                    "hc_cout": "Prix du kWh en heures creuses (€)",
+                    "hp_cout": "Prix du kWh en heures pleines (€)",
+                    "heuresCreusesON": "J'ai un contrat heures pleines / heures creuses",
+                    "heures_creuses": "Plages heures creuses (facultatif)"
+                },
+                "data_description": {
+                    "heures_creuses": "Vide : plages lues dans votre contrat Enedis. Sinon, par exemple [['00:00','05:00'], ['22:00','24:00']]"
+                },
+                "title": "Réglages du PDL",
+                "description": "PDL {pdl}"
             }
+        },
+        "error": {
+            "invalid_auth": "Clé API refusée par MyElectricalData",
+            "cannot_connect": "MyElectricalData est injoignable, réessayez plus tard",
+            "no_pdl": "Aucun PDL actif sur ce compte MyElectricalData",
+            "no_pdl_selected": "Choisissez au moins un PDL",
+            "pdl_not_in_account": "Ce compte MyElectricalData ne donne pas accès à tous les PDL de cette entrée",
+            "invalid_price": "Prix invalide (exemple : 0.2068)",
+            "invalid_offpeak": "Format invalide (exemple : [['00:00','05:00'], ['22:00','24:00']])"
         }
     }
 }

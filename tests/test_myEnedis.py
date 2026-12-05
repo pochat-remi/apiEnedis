@@ -13,6 +13,8 @@ import requests_mock
 from custom_components.apiEnedis.myClientEnedis import myClientEnedis
 from custom_components.apiEnedis.sensorEnedis import manageSensorState
 
+from . import v2mock
+
 JSON_DIR = os.path.dirname(__file__) + "/Json/"
 
 contractJsonFile = "Contract/contract1.json"
@@ -149,7 +151,7 @@ def test_init_contract(patch_datetime_now, caplog):
     dataFile = loadFile(contractJsonFile)
 
     with requests_mock.Mocker() as m:
-        m.post("https://enedisgateway.tech/api", text=dataFile)
+        v2mock.register(m, [{"text": dataFile}])
         myE = myClientEnedis("myToken", "myPDL")
         myE.getData()
         assert myE.contract.getsubscribed_power() == "9 kVA", "bad subscribed"
@@ -189,8 +191,6 @@ def test_update_data(caplog, tmpdir):
     myE.setPathArchive(tmpdir)
 
     with requests_mock.Mocker() as m:
-        URL = "https://enedisgateway.tech/api"
-
         # Two timeouts, requests will be aborted
         SEQUENCE_1 = [
             {"exc": requests.exceptions.ConnectTimeout},
@@ -226,19 +226,19 @@ def test_update_data(caplog, tmpdir):
         ]
 
         # Failing getData because of timeouts
-        m.register_uri("POST", URL, SEQUENCE_1)
+        v2mock.register(m, SEQUENCE_1)
         success = myE.getData()
 
         # Failing getData because of previous timeouts, less than hour later
         LOGGER.debug("Test that fetches fail because of previous timeout")
         datetime.datetime.delta(minutes=30)  # type: ignore[attr-defined]
-        m.register_uri("POST", URL, SEQUENCE_2)
+        v2mock.register(m, SEQUENCE_2)
         success = myE.getData()
 
         # Failing getData because of previous timeouts, more than hour later
         LOGGER.debug("Test that fetches succeed because previous timeout is old")
         datetime.datetime.delta(minutes=30, seconds=10)  # type: ignore[attr-defined]
-        m.register_uri("POST", URL, SEQUENCE_2)
+        v2mock.register(m, SEQUENCE_2)
         success = myE.getData()
 
     assert success is True
@@ -482,13 +482,13 @@ def test_update_data(caplog, tmpdir):
         'last_week': 58459,
         'last_year': '3373.658',
         'monthly_evolution': '-3.990',
-        'nbCall': 16,
+        'nbCall': 18,  # contrat, mesures, puis Tempo et EcoWatt
         'numPDL': '20000000000000',
         'offpeak_hours': [['00:00', '05:00'], ['22:00', '24:00']],
         'offpeak_hours_enedis': 'HC (0H54-6H54;11H54-13H54)',
         'peak_hours': '5.301',
         'peak_offpeak_percent': '70.76',
-        'serviceEnedis': 'enedisGateway',
+        'serviceEnedis': 'myElectricalData',
         'subscribed_power': '6 kVA',
         'timeLastCall': datetime.datetime(2022, 3, 24, 22, 30, 10),
         'typeCompteur': 'consommation',
@@ -586,7 +586,7 @@ def test_update_last7days(caplog):
         LOGGER.debug("Chargement WEEK1")
 
         dataFile = loadFile("Week/week1.json")
-        m.post("https://enedisgateway.tech/api", text=dataFile)
+        v2mock.register(m, [{"text": dataFile}])
 
         # La igne suitante déclenche un appel HTTP, d'ou le mock
         myE.updateLast7DaysDetails(data=dataJson, withControl=False)

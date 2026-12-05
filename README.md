@@ -1,30 +1,48 @@
 # myEnedis
 
-[![HACS Supported](https://img.shields.io/badge/HACS-Supported-green.svg)](https://github.com/custom-components/hacs)
-![](https://img.shields.io/github/downloads/saniho/apiEnedis/latest/total.svg)
+[![HACS Custom](https://img.shields.io/badge/HACS-Custom-orange.svg)](https://hacs.xyz/docs/faq/custom_repositories/)
 
-**Cette integration est compatible avec la carte :
-https://github.com/saniho/content-card-linky**
+Intégration Home Assistant qui récupère les données de votre compteur Linky
+(consommation, production, heures creuses/pleines, puissance max, Tempo,
+EcoWatt) via la passerelle [MyElectricalData](https://www.v2.myelectricaldata.fr).
 
-**Un question ? Un problème ? Une demande ? Venez en parler sur le
-[fil de discussion dédié](https://forum.hacf.fr/t/sensor-pour-enedis-apienedis/935)
-sur le [forum HACF](https://forum.hacf.fr/).**
+> Ce dépôt est un fork de [saniho/apiEnedis](https://github.com/saniho/apiEnedis),
+> qui n'est plus maintenu. Merci à saniho et aux contributeurs d'origine.
+> La version 3 passe à l'API **MyElectricalData v2** : depuis l'arrêt des
+> API Enedis v5 (octobre 2026, remplacées par *Data Connect 2026*),
+> l'ancienne passerelle ne renvoie plus de mesures.
 
-## Bienvenue !
+**Compatible avec la carte
+[content-card-linky](https://github.com/saniho/content-card-linky).**
 
-Cette intégration fonctionne à l'aide de la passerelle fournie par
-https://enedisgateway.tech/ et avec https://myelectricaldata.fr/
+## Nouveautés de la version 3
 
-Avant de pouvoir utiliser cette intégration, assurez vous :
+- API MyElectricalData v2 (`www.v2.myelectricaldata.fr`), format Data Connect 2026.
+- **Plusieurs PDL** : une entrée par compte MyElectricalData, avec les PDL de
+  votre choix ; chaque PDL est un appareil « Linky » avec ses capteurs et ses
+  propres réglages (prix HC/HP, heures creuses).
+- **Plusieurs comptes** : ajoutez l'intégration une seconde fois avec la clé
+  de l'autre compte MyElectricalData.
+- Les noms des entités ne changent pas (`sensor.myenedis_<PDL>`, …) :
+  historique et tableau de bord Énergie sont conservés.
+- Compatible Home Assistant 2025.12 et suivants.
 
-- D'avoir validé la partage de données avec la
-  [passerelle](https://enedisgateway.tech/),
-- Et d'avoir activé sur votre
-  [espace privé Enedis](https://mon-compte-client.enedis.fr/) la remontée
-  des informations de votre linky.
+## Prérequis
 
-Remarque : 
-- La passerelle myElectriqueData est encore en test mais viendra à remplace EnedisGateway qui va disparaitre courant 2023
+1. Créez un compte sur [www.v2.myelectricaldata.fr](https://www.v2.myelectricaldata.fr)
+   et autorisez le partage des données de votre (vos) PDL avec Enedis.
+2. Récupérez la **clé API** (le « secret client ») de votre compte
+   MyElectricalData. Elle se saisit uniquement dans Home Assistant : ne la
+   publiez pas (forum, ticket, capture d'écran).
+
+## Mise à jour depuis la version 2
+
+Après la mise à jour et le redémarrage, Home Assistant affiche
+« Réauthentification requise » sur l'intégration : l'ancien jeton ne
+fonctionne pas avec la passerelle v2. Cliquez sur **Reconfigurer** et
+saisissez la clé API de votre compte MyElectricalData v2 (le PDL doit faire
+partie de ce compte). Vos réglages et vos entités sont conservés.
+
 ## Installer l'intégration
 
 <details>
@@ -42,7 +60,7 @@ Remarque :
  <br />
  </p>
 
-- Ajoutez le dépot personnalisé : `https://github.com/saniho/apiEnedis`
+- Ajoutez le dépôt personnalisé : `https://github.com/pochat-remi/apiEnedis`
 
 <br />
  <p align="center">
@@ -93,7 +111,7 @@ Remarque :
 
 - Dans votre propre dossier `custom_components`, créez un dossier nommé
   `apiEnedis` puis, copiez tout le contenu du dossier
-  [apiEnedis](https://github.com/saniho/apiEnedis/tree/main/custom_components/apiEnedis)
+  [apiEnedis](https://github.com/pochat-remi/apiEnedis/tree/main/custom_components/apiEnedis)
   dedans.
 
 - Cliquez sur le bouton `Redémarrer` dans la zone `Gestion du serveur`
@@ -125,17 +143,18 @@ Remarque :
  <br />
  </p>
 
-- Renseigner :
+- Saisissez la **clé API** de votre compte MyElectricalData, puis
+  `Soumettre` : la liste des PDL de ce compte s'affiche.
+- Cochez les PDL à suivre (les PDL déjà suivis par une autre entrée
+  n'apparaissent pas).
+- Pour chaque PDL, renseignez :
+  - le prix des heures creuses et celui des heures pleines (contrat HC/HP) ;
+  - la case heures creuses si votre contrat en comporte ;
+  - vos heures creuses si elles diffèrent de celles d'Enedis, par exemple
+    `[['00:00','05:00'], ['22:00', '24:00']]` (vide = celles d'Enedis).
 
-  - Votre `token`
-  - Votre `code` (PDL)
-  - Si vous disposez d'un contrat heures pleines/heures creuses :
-    - Le prix des heures creuses
-    - Le prix des heures pleines
-  - cocher la case heures creuses si votre contrat comporte des heures
-    creuses
-  - vos heures creuses si différentes de celles proposées par enedis
-    exemple de format : `[['00:00','05:00'], ['22:00', '24:00']]`
+Pour changer de clé, ajouter ou retirer un PDL, ou modifier les réglages :
+bouton **Configurer** de l'intégration.
 
 - Validez la saisie avec le bouton `Soumettre`
 
@@ -160,7 +179,9 @@ votre navigateur en faisant la combinaison de touche `CTRL+F5` ou
 
 ## Entité disponible
 
-L'intégration crée l'entité `sensor.myenedis_<<votrecode>>`
+Pour chaque PDL, l'intégration crée un appareil `Linky <PDL>` et
+l'entité `sensor.myenedis_<PDL>` ainsi que les capteurs associés
+(veille, semaine, mois, HC/HP, Tempo, EcoWatt…).
 
 <br />
  <p align="center">
@@ -226,6 +247,8 @@ data:
 
 
 ## Historique des versions
+
+**3.0.0** API MyElectricalData v2 (Data Connect 2026), plusieurs PDL et plusieurs comptes, compatibilité Home Assistant 2025.12+
 
 Cette partie n'est pas tenu à jour.
 

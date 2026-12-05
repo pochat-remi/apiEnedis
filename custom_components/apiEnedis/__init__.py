@@ -1,64 +1,32 @@
-"""apiEnedis component."""
+"""apiEnedis component.
+
+Une entrée de configuration = un compte MyElectricalData v2 et ses PDL suivis.
+Chaque PDL a son propre coordinateur et son propre client (myClientEnedis).
+"""
 from __future__ import annotations
 
 import ast
-import asyncio
 import logging
+import os
 import traceback
 from datetime import timedelta
+
 from homeassistant.config_entries import ConfigEntry
-
-try:
-    from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
-    from homeassistant.const import CONF_SCAN_INTERVAL, EVENT_HOMEASSISTANT_STARTED
-    from homeassistant.core import CoreState, HomeAssistant, callback
-    from homeassistant.exceptions import ConfigEntryNotReady
-    from homeassistant.helpers.typing import ConfigType
-    from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-except ImportError:
-    # si py test
-    class DataUpdateCoordinator:  # type: ignore[no-redef]
-        def __init__(self):
-            # nothing to do
-            pass
-
-    class ConfigEntryNotReady:  # type: ignore[no-redef]
-        def __init__(self):
-            # nothing to do
-            pass
-
-    class HomeAssistant:  # type: ignore[no-redef]
-        def __init__(self):
-            # nothing to do
-            pass
-
-    class ConfigType:  # type: ignore[no-redef]
-        def __init__(self):
-            # nothing to do
-            pass
-
-    class SOURCE_IMPORT:  # type: ignore[no-redef]
-        def __init__(self):
-            # nothing to do
-            pass
-
-    class ConfigEntry:  # type: ignore[no-redef]
-        def __init__(self):
-            # nothing to do
-            pass
-
-    class callback:  # type: ignore[no-redef]
-        def __init__(self):
-            # nothing to do
-            pass
-
+from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
+from homeassistant.core import CoreState, HomeAssistant
+from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
 
 from . import myClientEnedis
 
 from .const import (  # isort:skip
-    CONF_TOKEN,
     CONF_CODE,
-    CONF_SERVICE_ENEDIS,
+    CONF_PDLS,
+    CONF_PDL_SETTINGS,
+    CONF_TOKEN,
+    CONFIG_VERSION,
+    COORDINATORS_ENEDIS,
     DOMAIN,
     HP_COST,
     HC_COST,
@@ -70,9 +38,9 @@ from .const import (  # isort:skip
     UNDO_UPDATE_LISTENER,
     UPDATE_LISTENER,
     EVENT_UPDATE_ENEDIS,
-    COORDINATOR_ENEDIS,
     PLATFORMS,
     DEFAULT_REPRISE_ERR,
+    _ENEDIS_MyElectricData,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -82,56 +50,79 @@ SCAN_INTERVAL = timedelta(
 )  # delai de lancement pour savoir si update à faire
 
 
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Set up Enedis from legacy config file."""
-    conf = config.get(DOMAIN)
-    if not conf:
-        return True
+async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
+    """Entrée v1 (un PDL, ancienne passerelle) → v2 (compte MyElectricalData v2).
 
-    for enedis_conf in conf:
-        ch = dir(enedis_conf)
-        _LOGGER.info(f"enedis_conf data {ch}")
-        hass.async_create_task(
-            hass.config_entries.flow.async_init(
-                DOMAIN, context={"source": SOURCE_IMPORT}, data=enedis_conf
-            )
+    L'ancien jeton ne fonctionne pas avec la passerelle v2 : il est retiré, et
+    Home Assistant demande la nouvelle clé (réauthentification) au démarrage.
+    Le PDL et ses réglages sont gardés : les entités et leur historique aussi.
+    """
+    if entry.version > CONFIG_VERSION:
+        return False
+    if entry.version == 1:
+        old = {**entry.data, **entry.options}
+        pdl = str(old.get(CONF_CODE, "")).strip()
+        settings = {
+            HC_COST: str(old.get(HC_COST, "0.0")),
+            HP_COST: str(old.get(HP_COST, "0.0")),
+            HEURESCREUSES_ON: bool(old.get(HEURESCREUSES_ON, True)),
+            HEURES_CREUSES: str(old.get(HEURES_CREUSES, "") or "").strip(),
+        }
+        if settings[HEURES_CREUSES] == "[]":
+            settings[HEURES_CREUSES] = ""
+        options = {
+            CONF_TOKEN: "",
+            CONF_PDLS: [pdl] if pdl else [],
+            CONF_PDL_SETTINGS: {pdl: settings} if pdl else {},
+        }
+        if pdl:
+            # Le cache contient les réponses (en erreur) de l'ancienne passerelle
+            await hass.async_add_executor_job(_clear_archive, pdl)
+        hass.config_entries.async_update_entry(
+            entry, data={}, options=options, version=CONFIG_VERSION
         )
-
+        _LOGGER.info(
+            "Entrée myEnedis migrée en version %s (PDL %s)", CONFIG_VERSION, pdl
+        )
     return True
 
 
 async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
-    """Set up an Enedis account from a config entry."""
+    """Set up a MyElectricalData account from a config entry."""
     hass.data.setdefault(DOMAIN, {})
 
-    heurescreuses = entry.options.get(HEURES_CREUSES, None)
-    if heurescreuses == "":
-        heurescreuses = None
-    _LOGGER.info(f"**enedis**_conf heurescreuses *{heurescreuses}*")
-    # TODO: Next line was unused, check if CONF_SCAN_INTERVAL setting is used
-    # delai_interval = entry.options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)
-    # token = entry.options.get(CONF_TOKEN, "")
-    # code = str(entry.options.get(CONF_CODE, ""))
-    # hpcost = float(entry.options.get(HP_COST, "0.0"))
-    # hccost = float(entry.options.get(HC_COST, "0.0"))
-    # heurescreusesON = bool(entry.options.get(HEURESCREUSES_ON, True))
+    token = entry.options.get(CONF_TOKEN, "")
+    if not token:
+        raise ConfigEntryAuthFailed(
+            "Clé API MyElectricalData v2 manquante : saisissez le secret client"
+            " de votre compte www.v2.myelectricaldata.fr"
+        )
 
-    coordinator_enedis = sensorEnedisCoordinator(hass, entry)
+    _remove_unfollowed_devices(hass, entry)
 
-    await coordinator_enedis.async_setup()
+    coordinators: dict[str, sensorEnedisCoordinator] = {}
+    all_settings = entry.options.get(CONF_PDL_SETTINGS, {})
+    for pdl in entry.options.get(CONF_PDLS, []):
+        coordinator = sensorEnedisCoordinator(
+            hass, entry, pdl, token, all_settings.get(pdl, {})
+        )
+        await hass.async_add_executor_job(coordinator.update_OptionsMyEnedis)
+        coordinators[pdl] = coordinator
 
     async def _enable_scheduled_myEnedis(*_):
-        """Activate the data update coordinator."""
-        coordinator_enedis.update_interval = timedelta(seconds=DEFAULT_SCAN_INTERVAL)
-        await coordinator_enedis.async_refresh()
+        """Activate the data update coordinators."""
+        for coordinator in coordinators.values():
+            coordinator.update_interval = timedelta(seconds=DEFAULT_SCAN_INTERVAL)
+            await coordinator.async_refresh()
 
     async def _update(call):
         _LOGGER.info("Event received: %s", call.data)
-        await coordinator_enedis._async_update_data_enedis()
+        for coordinator in coordinators.values():
+            await coordinator._async_update_data_enedis()
 
     if hass.state == CoreState.running:
         await _enable_scheduled_myEnedis()
-        if not coordinator_enedis.last_update_success:
+        if not all(c.last_update_success for c in coordinators.values()):
             raise ConfigEntryNotReady
 
     else:
@@ -142,13 +133,13 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     undo_listener = entry.add_update_listener(_async_update_listener)
     update_listener = hass.bus.async_listen(EVENT_UPDATE_ENEDIS, _update)
     hass.data[DOMAIN][entry.entry_id] = {
-        COORDINATOR_ENEDIS: coordinator_enedis,
+        COORDINATORS_ENEDIS: coordinators,
         UNDO_UPDATE_LISTENER: undo_listener,
         UPDATE_LISTENER: update_listener,
     }
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
-    
+
     return True
 
 
@@ -170,34 +161,63 @@ async def _async_update_listener(hass: HomeAssistant, entry: ConfigEntry):
     await hass.config_entries.async_reload(entry.entry_id)
 
 
-class sensorEnedisCoordinator(DataUpdateCoordinator):
+def _remove_unfollowed_devices(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Retire les appareils (et leurs capteurs) des PDL qui ne sont plus suivis."""
+    followed = set(entry.options.get(CONF_PDLS, []))
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        pdls = {ident[1] for ident in device.identifiers if ident[0] == DOMAIN}
+        if pdls and not pdls & followed:
+            registry.async_update_device(
+                device.id, remove_config_entry_id=entry.entry_id
+            )
 
-    # def __init__(self, hass, entry, _client):
-    def __init__(self, hass, entry):
+
+def _archive_path(pdl: str) -> str:
+    """Répertoire de cache des réponses d'un PDL (gardé par HACS lors des mises
+    à jour : persistent_directory « myEnedis »)."""
+    dir_path = os.path.dirname(os.path.realpath(__file__))
+    path = f"{dir_path}/myEnedis/{pdl}"
+    try:
+        os.makedirs(path, exist_ok=True)
+    except OSError:
+        _LOGGER.error(traceback.format_exc())
+    return path
+
+
+def _clear_archive(pdl: str) -> None:
+    path = _archive_path(pdl)
+    for name in os.listdir(path):
+        if name.endswith(".json"):
+            try:
+                os.remove(os.path.join(path, name))
+            except OSError:
+                _LOGGER.warning("Impossible de supprimer %s/%s", path, name)
+
+
+class sensorEnedisCoordinator(DataUpdateCoordinator):
+    """Coordinateur d'un PDL."""
+
+    def __init__(self, hass, entry, pdl: str, token: str, settings: dict):
         """Initialize the data object."""
         self.hass = hass
         self.entry = entry
-        self._PDL_ID: str
-        # client = myClientEnedis.myClientEnedis(token=_client.get("token"),
-        #                                        PDL_ID=_client.get("code"),
-        #                                        delay=_client.get("DEFAULT_REPRISE_ERR"),
-        #                                        heuresCreuses=_client.get("heurescreuses"),
-        #                                        heuresCreusesCost=_client.get("hccost"),
-        #                                        heuresPleinesCost=_client.get("hpcost"),
-        #                                        version=_client.get("__VERSION__"),
-        #                                        heuresCreusesON=_client.get("heurescreusesON"))
-
+        self._PDL_ID: str = pdl
+        self._token = token
+        self._settings = settings
         self.clientEnedis: myClientEnedis.myClientEnedis
-        # async def _async_update_data_enedis():
-        #    """Fetch data from API endpoint."""
-        #    return await hass.async_add_executor_job(self.clientEnedis.getData)
         super().__init__(
             self.hass,
             _LOGGER,
-            name=f"Enedis information for {entry.title}",
+            name=f"Enedis information for {pdl}",
             update_method=self._async_update_data_enedis,
             update_interval=SCAN_INTERVAL,
+            config_entry=entry,
         )
+
+    @property
+    def pdl(self) -> str:
+        return self._PDL_ID
 
     def update_data(self) -> bool:
         """Get the latest data from myEnedis."""
@@ -206,58 +226,19 @@ class sensorEnedisCoordinator(DataUpdateCoordinator):
         return True
 
     async def _async_update_data_enedis(self, *_):
-        # """Fetch data from API endpoint."""
-        # return await hass.async_add_executor_job(self.clientEnedis.getData)
         """Update myEnedis data."""
-        try:
-            return await self.hass.async_add_executor_job(self.update_data)
-        except Exception as inst:
-            raise Exception(inst)
-
-    async def async_set_options(self):
-        """Set options for entry."""
-        _LOGGER.info(f"async_set_options - proc -- {self.entry.options}")
-        if not self.entry.options:
-            _LOGGER.info(".config_entry.options()")
-            data = {**self.entry.data}
-            options = {
-                CONF_SCAN_INTERVAL: data.pop(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL),
-                CONF_TOKEN: data.pop(CONF_TOKEN, ""),
-                CONF_CODE: str(data.pop(CONF_CODE, "")),
-                CONF_SERVICE_ENEDIS: str(data.pop(CONF_SERVICE_ENEDIS, "")),
-                HP_COST: str(data.pop(HP_COST, "0.0")),
-                HC_COST: str(data.pop(HC_COST, "0.0")),
-                HEURESCREUSES_ON: bool(data.pop(HEURESCREUSES_ON, True)),
-                HEURES_CREUSES: str(data.pop(HEURES_CREUSES, "[]")),
-            }
-            self.hass.config_entries.async_update_entry(
-                self.entry, data=data, options=options
-            )
-            _LOGGER.info(".config_entry.options() - done")
-        _LOGGER.info("async_set_options - proc -- done ")
+        return await self.hass.async_add_executor_job(self.update_data)
 
     def update_OptionsMyEnedis(self):
+        settings = self._settings
+        hccost = float(str(settings.get(HC_COST, "0.0")).replace(",", ".") or 0)
+        hpcost = float(str(settings.get(HP_COST, "0.0")).replace(",", ".") or 0)
+        heurescreusesON = bool(settings.get(HEURESCREUSES_ON, True))
+        heurescreusesch = str(settings.get(HEURES_CREUSES, "") or "").strip()
+        heurescreuses = ast.literal_eval(heurescreusesch) if heurescreusesch else []
+        code = self._PDL_ID
         _LOGGER.info(
-            "update_MyEnedis pre-getini for {}".format(self.entry.options["token"])
-        )
-        _LOGGER.info("getInit()")
-        hccost = float(self.entry.options.get(HC_COST, "0.0"))
-        hpcost = float(self.entry.options.get(HP_COST, "0.0"))
-        serviceEnedis = self.entry.options.get(CONF_SERVICE_ENEDIS, "enedisGateway")
-        token, code = (
-            self.entry.options[CONF_TOKEN],
-            self.entry.options[CONF_CODE]
-        )
-        heurescreusesON = self.entry.options[HEURESCREUSES_ON]
-        heurescreusesch = self.entry.options.get(HEURES_CREUSES, "[]")
-        if heurescreusesch == "":
-            heurescreusesch = "[]"
-        heurescreuses = ast.literal_eval(heurescreusesch)
-        self._PDL_ID = code
-        _LOGGER.info(
-            "options - proc -- %s %s %s %s %s %s %s",
-            serviceEnedis,
-            token,
+            "options PDL %s : prix HC %s, prix HP %s, heures creuses %s %s",
             code,
             hccost,
             hpcost,
@@ -265,40 +246,9 @@ class sensorEnedisCoordinator(DataUpdateCoordinator):
             heurescreuses,
         )
 
-        import os
-
-        dir_path = os.path.dirname(os.path.realpath(__file__))
-        dir_path = dir_path.replace("myEnedis", "archive")
-        try:
-            path = str(dir_path)
-            if not os.path.isdir(path):
-                _LOGGER.info(f"creation repertoire  ? {path}")
-                os.mkdir(path)
-                _LOGGER.info(f"repertoire cree {path}")
-        except:
-            _LOGGER.info("error")
-            _LOGGER.error(traceback.format_exc())
-        try:
-            path = f"{dir_path}/myEnedis"
-            if not os.path.isdir(path):
-                _LOGGER.info(f"creation repertoire  ? {path}")
-                os.mkdir(path)
-                _LOGGER.info(f"repertoire cree {path}")
-        except:
-            _LOGGER.info("error")
-            _LOGGER.error(traceback.format_exc())
-        try:
-            path = f"{dir_path}/myEnedis/{code}"
-            if not os.path.isdir(path):
-                _LOGGER.info(f"creation repertoire  ? {path}")
-                os.mkdir(path)
-                _LOGGER.info(f"repertoire cree {path}")
-        except:
-            _LOGGER.info("error")
-            _LOGGER.error(traceback.format_exc())
-
+        path = _archive_path(code)
         self.clientEnedis = myClientEnedis.myClientEnedis(
-            token,
+            self._token,
             code,
             delay=DEFAULT_REPRISE_ERR,
             heuresCreuses=heurescreuses,
@@ -306,7 +256,7 @@ class sensorEnedisCoordinator(DataUpdateCoordinator):
             heuresPleinesCost=hpcost,
             version=__VERSION__,
             heuresCreusesON=heurescreusesON,
-            serviceEnedis=serviceEnedis,
+            serviceEnedis=_ENEDIS_MyElectricData,
         )
         self.clientEnedis.setPathArchive(path)
         dataJson = self.clientEnedis.readDataJson()
@@ -314,32 +264,3 @@ class sensorEnedisCoordinator(DataUpdateCoordinator):
         self.clientEnedis.setDataJsonDefault(dataJsonDefault=dataJson)
         self.clientEnedis.setDataJsonCopy()
         self.clientEnedis.manageLastCallJson()
-
-    async def async_setup(self):
-        # Set up myEnedis.
-        try:
-            _LOGGER.info("run apiEnedis")
-            # ne sert plus normalement ...
-            # self.myEnedis = (
-            #        await self.hass.async_add_executor_job(self.clientEnedis.getData)
-            #    )
-            _LOGGER.info("run apiEnedis - done -- ")
-        except Exception as inst:
-            raise Exception(inst)
-
-        async def request_update(call):
-            # Request update.
-            await self.async_request_refresh()
-
-        await self.async_set_options()
-        await self.hass.async_add_executor_job(self.update_OptionsMyEnedis)
-        self._unsub_update_listener = self.entry.add_update_listener(
-            options_updated_listener
-        )
-        """ """
-
-
-async def options_updated_listener(hass, entry):
-    """Handle options update. suite modification options"""
-    _LOGGER.info("options_updated_listener ")
-    _LOGGER.info("options_updated_listener - done -- ")

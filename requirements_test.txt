@@ -1,0 +1,4 @@
+# Home Assistant de test (installe aussi homeassistant et pytest)
+pytest-homeassistant-custom-component==0.13.375
+requests_mock
+flake8

@@ -5,8 +5,10 @@ jobs:
   lint_python:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v2
-      - uses: actions/setup-python@v2
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.14'
       - run: pip install --upgrade pip wheel
       - run: >-
           pip install bandit black codespell flake8 flake8-2020 flake8-bugbear
@@ -29,4 +31,5 @@ jobs:
       - run: pytest . || true
       #- run: pytest --doctest-modules . || true
       #- run: shopt -s globstar && pyupgrade --py36-plus **/*.py || true
-      - run: safety check -i 43975 -i 70612
+      # Dépendances du projet seulement, pas les outils d'analyse de la CI
+      - run: safety check -r requirements.txt -i 43975 -i 70612

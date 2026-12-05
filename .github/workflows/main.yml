@@ -5,28 +5,27 @@ on:
   push:
   pull_request:
   schedule:
-    - cron: 10 5 * * *
+    - cron: 10 5 * * 1
 
 jobs:
   build:
-    name: Test on ${{ matrix.os }} with Python ${{ matrix.python }}
-    runs-on: ${{ matrix.os }}
+    name: Tests (Python ${{ matrix.python }})
+    runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        python: [3.x, '3.7', pypy-3.7, pypy-3.9]
-        os: [ubuntu-latest]
+        python: ['3.14']
     steps:
-      - uses: actions/checkout@v2
+      - uses: actions/checkout@v4
       - name: Setup python
-        uses: actions/setup-python@v2
+        uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python }}
-          architecture: x64
       - name: Install dependencies
         run: |
           python -m pip install --upgrade pip
-          pip install pytest requests_mock mock
-          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          pip install -r requirements_test.txt
+      - name: Lint
+        run: flake8 custom_components tests
       - name: Test with pytest
-        run: pytest tests/test_myEnedis.py
+        run: pytest tests

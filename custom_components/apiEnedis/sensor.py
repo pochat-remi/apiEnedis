@@ -7,6 +7,7 @@ try:
     from homeassistant.components.sensor import PLATFORM_SCHEMA
     from homeassistant.config_entries import ConfigEntry
     from homeassistant.core import HomeAssistant
+    from homeassistant.helpers.device_registry import DeviceInfo
 
 except ImportError:
     # si py test
@@ -17,7 +18,7 @@ from .const import (  # isort:skip
     DOMAIN,
     __name__,
     SENSOR_TYPES,
-    COORDINATOR_ENEDIS,
+    COORDINATORS_ENEDIS,
     CONF_TOKEN,
     CONF_CODE,
     CONF_SERVICE_ENEDIS,
@@ -65,9 +66,25 @@ ICON = "mdi:package-variant-closed"
 async def async_setup_entry(
     hass: HomeAssistant, entry: ConfigEntry, async_add_entities
 ) -> None:
-    """Set up the MyEnedis sensor platform."""
-    coordinator_enedis = hass.data[DOMAIN][entry.entry_id][COORDINATOR_ENEDIS]
+    """Set up the MyEnedis sensor platform : les capteurs de chaque PDL."""
+    coordinators = hass.data[DOMAIN][entry.entry_id][COORDINATORS_ENEDIS]
+    entities = []
+    for pdl, coordinator_enedis in coordinators.items():
+        device = DeviceInfo(
+            identifiers={(DOMAIN, pdl)},
+            name=f"Linky {pdl}",
+            manufacturer="Enedis",
+            model="Linky",
+            configuration_url="https://www.v2.myelectricaldata.fr",
+        )
+        for entity in _entities_for(coordinator_enedis):
+            entity._attr_device_info = device
+            entities.append(entity)
 
+    async_add_entities(entities, False)
+
+
+def _entities_for(coordinator_enedis):
     entities = []
     for sensor_type in SENSOR_TYPES:
         mysensor = SENSOR_TYPES[sensor_type]
@@ -123,7 +140,4 @@ async def async_setup_entry(
         else:
             pass
 
-    async_add_entities(
-        entities,
-        False,
-    )
+    return entities

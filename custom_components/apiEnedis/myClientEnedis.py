@@ -46,7 +46,7 @@ class myClientEnedis:
         heuresPleinesCost: float = 0,
         version: str = "0.0.0",
         heuresCreusesON: bool = True,
-        serviceEnedis: str = "enedisGateway"
+        serviceEnedis: str = _ENEDIS_MyElectricData
     ):
         self._myCalli = myCall()
         self._token: str = token
@@ -1186,16 +1186,14 @@ class myClientEnedis:
             log.info("mise à jour effectuee production")
 
     def callEcoWatt(self):
-        if ((self.getStatusLastCall() or self.lastMethodCallError == "updateEcoWatt")
-                and (self.getServiceEnedis() == _ENEDIS_MyElectricData)):
+        if self.getStatusLastCall() or self.lastMethodCallError == "updateEcoWatt":
             self.updateEcoWatt()
         self.updateTimeLastCall()
         self.updateStatusLastCall(True)
         log.info("mise à jour effectuee EcoWatt")
 
     def callTempo(self):
-        if ((self.getStatusLastCall() or self.lastMethodCallError == "updateTempo")
-                and (self.getServiceEnedis() == _ENEDIS_MyElectricData)):
+        if self.getStatusLastCall() or self.lastMethodCallError == "updateTempo":
             self.updateTempo()
         self.updateTimeLastCall()
         self.updateStatusLastCall(True)

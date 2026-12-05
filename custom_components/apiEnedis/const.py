@@ -36,8 +36,14 @@ DATA_UPDATED = f"{DOMAIN}_data_updated"
 PLATFORM = "sensor"
 
 # Configuration
-CONF_TOKEN = "token"
-CONF_CODE = "code"
+# Version des entrées de configuration :
+# 1 = un PDL par entrée, ancienne passerelle (token + code)
+# 2 = un compte MyElectricalData v2 par entrée, plusieurs PDL
+CONFIG_VERSION = 2
+CONF_TOKEN = "token"  # v2 : secret client (clé API) MyElectricalData
+CONF_CODE = "code"  # v1 seulement : numéro de PDL
+CONF_PDLS = "pdls"  # v2 : liste des PDL suivis
+CONF_PDL_SETTINGS = "pdl_settings"  # v2 : {pdl: {prix HC/HP, heures creuses}}
 # defaut
 CONF_SERVICE_ENEDIS = "enedisGateway"
 
@@ -57,6 +63,7 @@ UNDO_UPDATE_LISTENER = "undo_update_listener"
 UPDATE_LISTENER = "update_listener"
 EVENT_UPDATE_ENEDIS = "update_enedis"
 COORDINATOR_ENEDIS = "coordinator_enedis"
+COORDINATORS_ENEDIS = "coordinators_enedis"  # {pdl: coordinateur}
 
 __nameMyEnedis__ = "myEnedis"
 _consommation = "consommation"
