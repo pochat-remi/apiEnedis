@@ -4,7 +4,8 @@
 
 Intégration Home Assistant qui récupère les données de votre compteur Linky
 (consommation, production, heures creuses/pleines, puissance max, Tempo,
-EcoWatt) via la passerelle [MyElectricalData](https://www.v2.myelectricaldata.fr).
+EcoWatt) via la passerelle [MyElectricalData](https://www.v2.myelectricaldata.fr),
+ou directement depuis les API Enedis pour les compteurs d'une entreprise.
 
 > Ce dépôt est un fork de [saniho/apiEnedis](https://github.com/saniho/apiEnedis),
 > qui n'est plus maintenu. Merci à saniho et aux contributeurs d'origine.
@@ -26,6 +27,9 @@ EcoWatt) via la passerelle [MyElectricalData](https://www.v2.myelectricaldata.fr
 - Les noms des entités ne changent pas (`sensor.myenedis_<PDL>`, …) :
   historique et tableau de bord Énergie sont conservés.
 - Compatible Home Assistant 2025.12 et suivants.
+- **Accès direct Enedis** (3.2) : pour les compteurs dont votre entreprise est
+  titulaire (compteurs professionnels que MyElectricalData ne peut pas suivre),
+  avec une application de l'espace client entreprise Enedis.
 
 ## Prérequis
 
@@ -132,6 +136,28 @@ message qui l'indique.
 
 </details>
 
+## Accès direct Enedis (compteurs professionnels)
+
+Pour un compteur dont votre entreprise est titulaire, l'intégration peut
+interroger Enedis directement, sans MyElectricalData :
+
+1. Sur [mon-compte-entreprise.enedis.fr](https://mon-compte-entreprise.enedis.fr),
+   menu *Vos données énergétiques* > *Vos API*, créez une application.
+2. Ajoutez-lui les API suivantes (bouton *Ajouter une API*) :
+   - `usagepointid_perimeter_synch` : liste de vos compteurs ;
+   - `mesure_synchrone` (v3) : consommation, puissance max, courbe de charge ;
+   - `customer_contract_summary` : date de mise en service ;
+   - `situation_comptage` : plages heures creuses du compteur.
+3. Pour un compteur en heures pleines / heures creuses, activez
+   l'enregistrement de la courbe de charge : le partage HP/HC en dépend.
+4. Dans Home Assistant, ajoutez l'intégration, choisissez *Accès direct
+   Enedis*, puis saisissez l'**identifiant** (API Key / Consumer Key) et le
+   **mot de passe** (API Secret / Consumer Secret) de l'application. Comme la
+   clé MyElectricalData, ils ne se saisissent que dans Home Assistant.
+
+Limites : Tempo et EcoWatt (données RTE, identiques pour tous) ne sont pas
+fournis par cet accès, et l'API titulaire ne donne pas la puissance souscrite.
+
 ## Ajouter l'intégration
 
 <details>
@@ -157,7 +183,10 @@ message qui l'indique.
  <br />
  </p>
 
-- Saisissez la **clé API** de votre compte MyElectricalData, puis
+- Choisissez la source : *MyElectricalData* (particuliers) ou *Accès direct
+  Enedis* (voir plus haut).
+- Saisissez la **clé API** de votre compte MyElectricalData (ou
+  l'identifiant et le mot de passe de l'application Enedis), puis
   `Soumettre` : la liste des PDL de ce compte s'affiche.
 - Cochez les PDL à suivre (les PDL déjà suivis par une autre entrée
   n'apparaissent pas).
@@ -195,7 +224,8 @@ votre navigateur en faisant la combinaison de touche `CTRL+F5` ou
 
 Pour chaque PDL, l'intégration crée un appareil `Linky <PDL>` et
 l'entité `sensor.myenedis_<PDL>` ainsi que les capteurs associés
-(veille, semaine, mois, HC/HP, Tempo, EcoWatt…).
+(veille, semaine, mois, HC/HP, Tempo, EcoWatt…). En accès direct Enedis,
+il n'y a pas de capteurs Tempo ni EcoWatt.
 
 <br />
  <p align="center">
@@ -262,6 +292,10 @@ data:
 
 
 ## Historique des versions
+
+**3.2.0** accès direct aux API Enedis avec une application de l'espace
+client entreprise (compteurs professionnels) ; les plages heures creuses
+du contrat sont appliquées quand aucune n'est saisie dans les réglages
 
 **3.1.2** capteurs Tempo et EcoWatt sans erreur tant que leurs données
 ne sont pas arrivées

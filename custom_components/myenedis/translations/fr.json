@@ -3,6 +3,14 @@
     "config": {
         "step": {
             "user": {
+                "title": "Source des données",
+                "description": "D'où viennent les données de vos compteurs ?",
+                "menu_options": {
+                    "myelectricaldata": "MyElectricalData (particuliers)",
+                    "enedis": "Accès direct Enedis (espace client entreprise)"
+                }
+            },
+            "myelectricaldata": {
                 "title": "Compte MyElectricalData",
                 "description": "myEnedis récupère vos données Linky via www.v2.myelectricaldata.fr. Créez-y un compte, partagez votre ou vos PDL depuis votre espace Enedis, puis copiez votre clé API.",
                 "data": {
@@ -10,6 +18,18 @@
                 },
                 "data_description": {
                     "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
+                }
+            },
+            "enedis": {
+                "title": "Application Enedis",
+                "description": "Pour les compteurs dont vous êtes titulaire en tant qu'entreprise. Sur mon-compte-entreprise.enedis.fr (Vos données énergétiques > Vos API), créez une application et ajoutez-lui les API usagepointid_perimeter_synch, mesure_synchrone, customer_contract_summary et situation_comptage. Tempo et EcoWatt ne sont pas disponibles par cet accès.",
+                "data": {
+                    "client_id": "Identifiant (API Key / Consumer Key)",
+                    "client_secret": "Mot de passe (API Secret / Consumer Secret)"
+                },
+                "data_description": {
+                    "client_id": "Affiché dans votre application, rubrique « Accès à l'environnement de Production »",
+                    "client_secret": "Bouton « Copier » à côté du mot de passe de l'application"
                 }
             },
             "pdls": {
@@ -51,6 +71,14 @@
                 "data_description": {
                     "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
                 }
+            },
+            "reauth_enedis": {
+                "title": "Application Enedis refusée",
+                "description": "Enedis refuse l'application de cette entrée. Saisissez à nouveau son identifiant et son mot de passe ; l'application doit donner accès à : {pdls}. Vos capteurs et leur historique sont conservés.",
+                "data": {
+                    "client_id": "Identifiant (API Key / Consumer Key)",
+                    "client_secret": "Mot de passe (API Secret / Consumer Secret)"
+                }
             }
         },
         "error": {
@@ -60,7 +88,12 @@
             "no_pdl_selected": "Choisissez au moins un PDL",
             "pdl_not_in_account": "Ce compte MyElectricalData ne donne pas accès à tous les PDL de cette entrée",
             "invalid_price": "Prix invalide (exemple : 0.2068)",
-            "invalid_offpeak": "Format invalide (exemple : [['00:00','05:00'], ['22:00','24:00']])"
+            "invalid_offpeak": "Format invalide (exemple : [['00:00','05:00'], ['22:00','24:00']])",
+            "invalid_auth_enedis": "Identifiant ou mot de passe refusé par Enedis",
+            "cannot_connect_enedis": "Enedis est injoignable, réessayez plus tard",
+            "no_pdl_enedis": "Aucun compteur trouvé pour cette application",
+            "not_subscribed": "L'API usagepointid_perimeter_synch n'est pas ajoutée à votre application",
+            "pdl_not_in_application": "Cette application ne donne pas accès à tous les PDL de cette entrée"
         },
         "abort": {
             "already_configured": "Tous les PDL de ce compte sont déjà suivis",
@@ -78,6 +111,14 @@
                 },
                 "data_description": {
                     "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
+                }
+            },
+            "init_enedis": {
+                "title": "Application Enedis",
+                "description": "Laissez le mot de passe vide pour garder le mot de passe actuel.",
+                "data": {
+                    "client_id": "Identifiant (API Key / Consumer Key)",
+                    "client_secret": "Nouveau mot de passe (facultatif)"
                 }
             },
             "pdls": {
@@ -108,7 +149,12 @@
             "no_pdl_selected": "Choisissez au moins un PDL",
             "pdl_not_in_account": "Ce compte MyElectricalData ne donne pas accès à tous les PDL de cette entrée",
             "invalid_price": "Prix invalide (exemple : 0.2068)",
-            "invalid_offpeak": "Format invalide (exemple : [['00:00','05:00'], ['22:00','24:00']])"
+            "invalid_offpeak": "Format invalide (exemple : [['00:00','05:00'], ['22:00','24:00']])",
+            "invalid_auth_enedis": "Identifiant ou mot de passe refusé par Enedis",
+            "cannot_connect_enedis": "Enedis est injoignable, réessayez plus tard",
+            "no_pdl_enedis": "Aucun compteur trouvé pour cette application",
+            "not_subscribed": "L'API usagepointid_perimeter_synch n'est pas ajoutée à votre application",
+            "pdl_not_in_application": "Cette application ne donne pas accès à tous les PDL de cette entrée"
         }
     }
 }

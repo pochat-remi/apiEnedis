@@ -75,7 +75,11 @@ async def async_setup_entry(
             name=f"Linky {pdl}",
             manufacturer="Enedis",
             model="Linky",
-            configuration_url="https://www.v2.myelectricaldata.fr",
+            configuration_url=(
+                "https://mon-compte-entreprise.enedis.fr"
+                if coordinator_enedis.direct
+                else "https://www.v2.myelectricaldata.fr"
+            ),
         )
         for entity in _entities_for(coordinator_enedis):
             entity._attr_device_info = device
@@ -88,6 +92,9 @@ def _entities_for(coordinator_enedis):
     entities = []
     for sensor_type in SENSOR_TYPES:
         mysensor = SENSOR_TYPES[sensor_type]
+        if sensor_type in ("ecowatt", "tempo") and coordinator_enedis.direct:
+            # Données RTE, absentes de l'accès direct Enedis
+            continue
         if sensor_type == "principal":
             entities.append(myEnedisSensorCoordinator(mysensor, coordinator_enedis))
         elif sensor_type == "principal_production":

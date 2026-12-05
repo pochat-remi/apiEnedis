@@ -1,0 +1,312 @@
+"""Accès direct aux API Enedis (application de l'espace client entreprise)."""
+from __future__ import annotations
+
+import datetime
+import re
+from urllib.parse import parse_qs, urlparse
+
+import pytest
+import requests
+
+from custom_components.myenedis import apiDirect, myCall
+from custom_components.myenedis.const import _ENEDIS_Direct
+from custom_components.myenedis.myClientEnedis import myClientEnedis
+
+PRM = "30000000000001"
+NOT_SUBSCRIBED = {
+    "fault": {"code": 900908, "message": "API Subscription validation failed"}
+}
+CLIENT_ID = "app-id"
+SECRET = "app-secret"
+VERSION = "3.2.0"
+
+
+@pytest.fixture(autouse=True)
+def fresh_tokens():
+    apiDirect.TOKENS.clear()
+    yield
+    apiDirect.TOKENS.clear()
+
+
+def _token(requests_mock, status=200):
+    return requests_mock.post(
+        apiDirect.TOKEN_URL,
+        status_code=status,
+        json={"access_token": "jeton", "token_type": "Bearer", "expires_in": "12600"}
+        if status == 200
+        else {"error": "invalid_client"},
+    )
+
+
+def test_token_cached_and_sent(requests_mock):
+    token = _token(requests_mock)
+    url = f"{apiDirect.MEASURES_URL}/consommation_quotidienne"
+    requests_mock.get(url, json={"grandeur": []})
+    data = {"type": "daily_consumption", "usage_point_id": PRM,
+            "start": "2026-12-01", "end": "2026-12-03"}
+    apiDirect.fetch("daily_consumption", data, PRM, CLIENT_ID, SECRET, VERSION)
+    apiDirect.fetch("daily_consumption", data, PRM, CLIENT_ID, SECRET, VERSION)
+    assert token.call_count == 1
+    form = parse_qs(token.last_request.text)
+    assert form == {
+        "grant_type": ["client_credentials"],
+        "client_id": [CLIENT_ID],
+        "client_secret": [SECRET],
+    }
+    assert requests_mock.last_request.headers["Authorization"] == "Bearer jeton"
+    assert requests_mock.last_request.qs == {
+        "pointid": [PRM], "datedebut": ["2026-12-01"], "datefin": ["2026-12-03"]
+    }
+
+
+def test_expired_token_is_renewed_once(requests_mock):
+    token = _token(requests_mock)
+    url = f"{apiDirect.MEASURES_URL}/consommation_quotidienne"
+    requests_mock.get(url, [
+        {"status_code": 401, "json": {}},
+        {"json": {"grandeur": [
+            {"unite": "Wh", "points": [{"v": "5", "d": "2026-12-01"}]}
+        ]}},
+    ])
+    answer = apiDirect.fetch(
+        "daily_consumption",
+        {"type": "daily_consumption", "usage_point_id": PRM,
+         "start": "2026-12-01", "end": "2026-12-02"},
+        PRM, CLIENT_ID, SECRET, VERSION,
+    )
+    assert token.call_count == 2
+    assert answer["meter_reading"]["interval_reading"] == [
+        {"value": "5", "date": "2026-12-01"}
+    ]
+
+
+def test_bad_credentials(requests_mock):
+    _token(requests_mock, status=401)
+    answer = apiDirect.fetch(
+        "daily_consumption",
+        {"type": "daily_consumption", "usage_point_id": PRM,
+         "start": "2026-12-01", "end": "2026-12-02"},
+        PRM, CLIENT_ID, "mauvais", VERSION,
+    )
+    assert answer["error_code"] == "UNAUTHORIZED"
+    with pytest.raises(PermissionError):
+        apiDirect.list_pdls(CLIENT_ID, "mauvais", VERSION)
+
+
+def test_max_power_parameters():
+    url, params = apiDirect.build_measure_request(
+        {"type": "daily_consumption_max_power", "usage_point_id": PRM,
+         "start": "2026-12-01", "end": "2026-12-02"}
+    )
+    assert url == f"{apiDirect.MEASURES_URL}/puissance_conso_max_quotidienne"
+    assert params["mesuresPas"] == "P1D" and params["grandeurPhysique"] == "PMA"
+
+
+def test_load_curve_already_end_of_interval(requests_mock):
+    """Enedis horodate la fin de l'intervalle : pas de décalage."""
+    _token(requests_mock)
+    requests_mock.get(
+        f"{apiDirect.MEASURES_URL}/courbe_de_charge_consommation",
+        json={
+            "idPrm": PRM,
+            "periode": {"dateDebut": "2026-12-01", "dateFin": "2026-12-02"},
+            "grandeur": [{"grandeurMetier": "CONS", "unite": "W", "points": [
+                {"v": "400", "d": "2026-12-01 00:30:00", "p": "PT30M", "n": "B"},
+                {"v": "500", "d": "2026-12-02T00:00:00+01:00", "p": "PT30M"},
+            ]}],
+        },
+    )
+    answer = apiDirect.fetch(
+        "consumption_load_curve",
+        {"type": "consumption_load_curve", "usage_point_id": PRM,
+         "start": "2026-12-01", "end": "2026-12-02"},
+        PRM, CLIENT_ID, SECRET, VERSION,
+    )
+    readings = answer["meter_reading"]["interval_reading"]
+    assert readings[0]["date"] == "2026-12-01 00:30:00"
+    assert readings[1]["date"] == "2026-12-02 00:00:00"
+    assert readings[1]["interval_length"] == "PT30M"
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "code"),
+    [
+        (400, {"error": "ADAM-ERR0123", "error_description": "avant la mise en service"},
+         "ADAM-ERR0123"),
+        (403, NOT_SUBSCRIBED, "NOT_SUBSCRIBED"),
+        (403, {"code": "403", "libelle": "Client non autorisé"}, "UNAUTHORIZED"),
+        (404, {"error": "not_found"}, "no_data_found"),
+        (429, {}, "RATE_LIMITED"),
+        (503, "indisponible", 500),
+    ],
+)
+def test_http_errors(requests_mock, status, body, code):
+    _token(requests_mock)
+    url = f"{apiDirect.MEASURES_URL}/consommation_quotidienne"
+    if isinstance(body, dict):
+        requests_mock.get(url, status_code=status, json=body)
+    else:
+        requests_mock.get(url, status_code=status, text=body)
+    answer = apiDirect.fetch(
+        "daily_consumption",
+        {"type": "daily_consumption", "usage_point_id": PRM,
+         "start": "2026-12-01", "end": "2026-12-02"},
+        PRM, CLIENT_ID, SECRET, VERSION,
+    )
+    assert answer["error_code"] == code
+
+
+def test_contract(requests_mock):
+    _token(requests_mock)
+    requests_mock.get(
+        f"{apiDirect.CONTRACT_SUMMARY_URL}/{PRM}",
+        json={
+            "segments": [{"segment": "C5"}],
+            "consumption_last_activation_date": "2019-04-02T00:00:00+0200",
+            "services_level": "2",
+        },
+    )
+    requests_mock.get(
+        f"{apiDirect.COMPTAGE_URL}/{PRM}",
+        json={
+            "dispositifComptage": {"typeComptage": {"code": "AMM", "libelle": "Linky"}},
+            "relais": {"plageHeuresCreuses": "HC (22H00-6H00)"},
+        },
+    )
+    answer = apiDirect.fetch(
+        "contracts", {"type": "contracts", "usage_point_id": PRM},
+        PRM, CLIENT_ID, SECRET, VERSION,
+    )
+    myE = myClientEnedis(SECRET, PRM, serviceEnedis=_ENEDIS_Direct, clientId=CLIENT_ID)
+    myE.updateContract(answer)
+    assert myE.contract.isLoaded
+    assert myE.contract.getLastActivationDate() == "2019-04-02"
+    assert myE.contract.getcleanoffpeak_hours() == [
+        ["22:00", "23:59"], ["00:00", "06:00"]
+    ]
+    # Puissance souscrite : inconnue de l'API titulaire
+    assert myE.contract.getsubscribed_power() == "???"
+
+
+def test_contract_without_comptage(requests_mock):
+    """Situation de comptage refusée : contrat sans heures creuses (Base)."""
+    _token(requests_mock)
+    requests_mock.get(f"{apiDirect.CONTRACT_SUMMARY_URL}/{PRM}", json={"segments": []})
+    requests_mock.get(f"{apiDirect.COMPTAGE_URL}/{PRM}", status_code=403, json={})
+    answer = apiDirect.fetch(
+        "contracts", {"type": "contracts", "usage_point_id": PRM},
+        PRM, CLIENT_ID, SECRET, VERSION,
+    )
+    contracts = answer["customer"]["usage_points"][0]["contracts"]
+    assert "offpeak_hours" not in contracts
+    assert contracts["last_activation_date"] == "2000-01-01"
+
+
+def test_list_pdls_pages(requests_mock):
+    _token(requests_mock)
+    perimeter = requests_mock.post(apiDirect.PERIMETER_URL, [
+        {"json": {"query_parameters": {
+            "page_total_count": 2, "actual_page_number": 1,
+            "usage_point_id": [PRM, "123"]}}},
+        {"json": {"query_parameters": {
+            "page_total_count": 2, "actual_page_number": 2,
+            "usage_point_id": ["30000000000002", PRM]}}},
+    ])
+    pdls = apiDirect.list_pdls(CLIENT_ID, SECRET, VERSION)
+    assert [p["usage_point_id"] for p in pdls] == [PRM, "30000000000002"]
+    assert [r.json() for r in perimeter.request_history] == [
+        {"page_number": 1}, {"page_number": 2}
+    ]
+
+
+def test_list_pdls_not_subscribed(requests_mock):
+    _token(requests_mock)
+    requests_mock.post(
+        apiDirect.PERIMETER_URL,
+        status_code=403,
+        json=NOT_SUBSCRIBED,
+    )
+    with pytest.raises(apiDirect.NotSubscribedError):
+        apiDirect.list_pdls(CLIENT_ID, SECRET, VERSION)
+
+
+def test_list_pdls_unreachable(requests_mock):
+    requests_mock.post(apiDirect.TOKEN_URL, exc=requests.exceptions.ConnectionError)
+    with pytest.raises(ConnectionError):
+        apiDirect.list_pdls(CLIENT_ID, SECRET, VERSION)
+
+
+class FakeEnedis:
+    """Enedis simulé : 1 kWh par jour, 2 kW constants sur la courbe de charge."""
+
+    def __init__(self):
+        self.paths: list[str] = []
+
+    @staticmethod
+    def _days(query):
+        start = datetime.date.fromisoformat(query["datedebut"][0])
+        end = datetime.date.fromisoformat(query["datefin"][0])
+        return [start + datetime.timedelta(days=n) for n in range((end - start).days)]
+
+    def __call__(self, request, context):
+        path = urlparse(request.url).path
+        self.paths.append(path)
+        query = request.qs
+        if path.startswith("/contract_summary/"):
+            return {"segments": [{"segment": "C5"}],
+                    "consumption_last_activation_date": "2019-04-02T00:00:00+0200"}
+        if path.startswith("/comptage/"):
+            return {"relais": {"plageHeuresCreuses": "HC (22H00-6H00)"}}
+        days = self._days(query)
+        if path.endswith("/courbe_de_charge_consommation"):
+            points = []
+            for day in days:
+                start = datetime.datetime.combine(day, datetime.time())
+                for n in range(1, 49):
+                    end = start + datetime.timedelta(minutes=30 * n)
+                    points.append({"v": "2000", "d": end.strftime("%Y-%m-%d %H:%M:%S"),
+                                   "p": "PT30M"})
+            unite = "W"
+        elif path.endswith("/puissance_conso_max_quotidienne"):
+            points = [{"v": "3000", "d": f"{d} 18:30:00"} for d in days]
+            unite = "VA"
+        else:
+            points = [{"v": "1000", "d": str(d)} for d in days]
+            unite = "Wh"
+        return {"idPrm": PRM, "grandeur": [
+            {"grandeurMetier": "CONS", "unite": unite, "points": points}
+        ]}
+
+
+def test_full_update_without_tempo_ecowatt(requests_mock, monkeypatch, tmpdir):
+    """Mise à jour complète d'un PRM en accès direct, sans appel Tempo/EcoWatt."""
+    for name in ("INITIAL_CALL_DELAY", "NEXT_MIN_CALL_DELAY", "MAX_CALL_DELAY"):
+        monkeypatch.setattr(myCall, name, 0)
+    monkeypatch.setattr(myCall.myCall, "_MyCallsByPdl", {})
+    _token(requests_mock)
+    enedis = FakeEnedis()
+    requests_mock.get(
+        re.compile(re.escape(apiDirect.BASE_URL) + "/(mesures|contract|comptage).*"),
+        json=enedis,
+    )
+
+    myE = myClientEnedis(
+        SECRET, PRM, heuresCreusesON=True,
+        serviceEnedis=_ENEDIS_Direct, clientId=CLIENT_ID,
+    )
+    assert myE.hasRte is False
+    myE.setPathArchive(str(tmpdir))
+    monkeypatch.setattr(myE, "getHorairePossible", lambda: True)
+    assert myE.getData() is True
+
+    assert myE.getStatusLastCall() is True
+    assert myE.getYesterday().getValue() == 1000
+    # 22h-6h en heures creuses : 16 demi-heures à 2 kW = 16 kWh
+    assert myE.getYesterdayHCHP().getHC() == 16000
+    assert myE.getYesterdayHCHP().getHP() == 32000
+    assert myE.getYesterdayConsumptionMaxPower().getValue() == 3000
+    assert not any("tempo" in p or "ecowatt" in p for p in enedis.paths)
+    # Aucune requête vers MyElectricalData
+    assert all(
+        r.url.startswith(apiDirect.BASE_URL) for r in requests_mock.request_history
+    )

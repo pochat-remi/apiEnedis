@@ -12,7 +12,10 @@ from homeassistant.helpers import entity_registry as er
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.myenedis.const import (
+    CONF_CLIENT_ID,
+    CONF_CLIENT_SECRET,
     CONF_MIGRATED_FROM,
+    CONF_SOURCE,
     CONF_PDL_SETTINGS,
     CONF_PDLS,
     CONF_TOKEN,
@@ -22,7 +25,9 @@ from custom_components.myenedis.const import (
     HEURESCREUSES_ON,
     HP_COST,
     OLD_DOMAIN,
+    SOURCE_ENEDIS,
 )
+from custom_components.myenedis.apiDirect import NotSubscribedError
 
 PDL_A = "19108393604794"
 PDL_B = "12345678901234"
@@ -31,6 +36,13 @@ PDLS = [
     {"usage_point_id": PDL_B, "name": ""},
 ]
 LIST_PDLS = "custom_components.myenedis.apiV2.list_pdls"
+LIST_PRMS = "custom_components.myenedis.apiDirect.list_pdls"
+PRM_BASE = "30000000000001"
+PRM_HPHC = "30000000000002"
+PRMS = [
+    {"usage_point_id": PRM_BASE, "name": ""},
+    {"usage_point_id": PRM_HPHC, "name": ""},
+]
 UPDATE_DATA = "custom_components.myenedis.sensorEnedisCoordinator.update_data"
 
 pytestmark = pytest.mark.usefixtures("auto_enable_custom_integrations")
@@ -38,6 +50,18 @@ pytestmark = pytest.mark.usefixtures("auto_enable_custom_integrations")
 
 def _settings(hc="0.0", hp="0.0", on=True, hours=""):
     return {HC_COST: hc, HP_COST: hp, HEURESCREUSES_ON: on, HEURES_CREUSES: hours}
+
+
+async def _start(hass, source):
+    """Ajout de l'intégration : menu, puis choix de la source."""
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["type"] is FlowResultType.MENU
+    assert result["menu_options"] == ["myelectricaldata", "enedis"]
+    return await hass.config_entries.flow.async_configure(
+        result["flow_id"], {"next_step_id": source}
+    )
 
 
 @pytest.fixture
@@ -49,9 +73,7 @@ def no_update():
 
 async def test_user_flow_two_pdls(hass, no_update):
     with patch(LIST_PDLS, return_value=PDLS):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
+        result = await _start(hass, "myelectricaldata")
         assert result["type"] is FlowResultType.FORM
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_TOKEN: " secret "}
@@ -104,9 +126,7 @@ async def test_user_flow_two_pdls(hass, no_update):
 
 
 async def test_user_flow_errors(hass):
-    result = await hass.config_entries.flow.async_init(
-        DOMAIN, context={"source": config_entries.SOURCE_USER}
-    )
+    result = await _start(hass, "myelectricaldata")
     with patch(LIST_PDLS, side_effect=PermissionError):
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_TOKEN: "bad"}
@@ -131,9 +151,7 @@ async def test_pdl_already_followed_is_hidden(hass, no_update):
         options={CONF_TOKEN: "a", CONF_PDLS: [PDL_A], CONF_PDL_SETTINGS: {}},
     ).add_to_hass(hass)
     with patch(LIST_PDLS, return_value=PDLS):
-        result = await hass.config_entries.flow.async_init(
-            DOMAIN, context={"source": config_entries.SOURCE_USER}
-        )
+        result = await _start(hass, "myelectricaldata")
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"], {CONF_TOKEN: "b"}
         )
@@ -372,3 +390,135 @@ async def test_old_domain_still_installed(hass, no_update):
     assert result["type"] is FlowResultType.ABORT
     assert result["reason"] == "old_version_installed"
     assert hass.config_entries.async_get_entry(old.entry_id) is not None
+
+
+async def test_enedis_direct_flow(hass, no_update):
+    """Application de l'espace entreprise : deux compteurs, Base et HP/HC."""
+    result = await _start(hass, "enedis")
+    assert result["step_id"] == "enedis"
+    with patch(LIST_PRMS, side_effect=PermissionError):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "mauvais"}
+        )
+    assert result["errors"] == {"base": "invalid_auth_enedis"}
+    with patch(LIST_PRMS, side_effect=NotSubscribedError):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+    assert result["errors"] == {"base": "not_subscribed"}
+    with patch(LIST_PRMS, side_effect=ConnectionError("down")):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+    assert result["errors"] == {"base": "cannot_connect_enedis"}
+    with patch(LIST_PRMS, return_value=[]):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+    assert result["errors"] == {"base": "no_pdl_enedis"}
+
+    with patch(LIST_PRMS, return_value=PRMS) as list_prms:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"],
+            {CONF_CLIENT_ID: " app ", CONF_CLIENT_SECRET: " secret "},
+        )
+        assert list_prms.call_args[0][:2] == ("app", "secret")
+        assert result["step_id"] == "pdls"
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_PDLS: [PRM_BASE, PRM_HPHC]}
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _settings(hp="0.18", on=False)
+        )
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], _settings(hc="0.14", hp="0.19")
+        )
+        await hass.async_block_till_done()
+
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["title"] == "Enedis (2 PDL)"
+    entry = result["result"]
+    assert entry.options == {
+        CONF_SOURCE: SOURCE_ENEDIS,
+        CONF_CLIENT_ID: "app",
+        CONF_CLIENT_SECRET: "secret",
+        CONF_PDLS: [PRM_BASE, PRM_HPHC],
+        CONF_PDL_SETTINGS: {
+            PRM_BASE: _settings(hp="0.18", on=False),
+            PRM_HPHC: _settings(hc="0.14", hp="0.19"),
+        },
+    }
+    assert entry.state is ConfigEntryState.LOADED
+    coordinators = hass.data[DOMAIN][entry.entry_id]["coordinators_enedis"]
+    client = coordinators[PRM_HPHC].clientEnedis
+    assert client.hasRte is False
+    assert client._myCalli._clientId == "app"
+    # Pas de capteurs Tempo ni EcoWatt (données RTE) en accès direct
+    entities = er.async_entries_for_config_entry(er.async_get(hass), entry.entry_id)
+    assert len(entities) == 2 * 9
+    assert not any(
+        e.unique_id.endswith((".Tempo", ".EcoWatt")) for e in entities
+    )
+    devices = dr.async_entries_for_config_entry(dr.async_get(hass), entry.entry_id)
+    assert {d.configuration_url for d in devices} == {
+        "https://mon-compte-entreprise.enedis.fr"
+    }
+
+
+async def test_enedis_direct_options_and_reauth(hass, no_update):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        options={
+            CONF_SOURCE: SOURCE_ENEDIS,
+            CONF_CLIENT_ID: "app",
+            CONF_CLIENT_SECRET: "",
+            CONF_PDLS: [PRM_HPHC],
+            CONF_PDL_SETTINGS: {PRM_HPHC: _settings()},
+        },
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    # Secret manquant : réauthentification
+    assert entry.state is ConfigEntryState.SETUP_ERROR
+    flows = hass.config_entries.flow.async_progress()
+    assert len(flows) == 1
+    result = await hass.config_entries.flow.async_configure(flows[0]["flow_id"])
+    assert result["step_id"] == "reauth_enedis"
+    with patch(LIST_PRMS, return_value=[PRMS[0]]):
+        result = await hass.config_entries.flow.async_configure(
+            flows[0]["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+    assert result["errors"] == {"base": "pdl_not_in_application"}
+    with patch(LIST_PRMS, return_value=PRMS):
+        result = await hass.config_entries.flow.async_configure(
+            flows[0]["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert entry.options[CONF_CLIENT_SECRET] == "s"
+    assert entry.state is ConfigEntryState.LOADED
+
+    # Options : mot de passe vide = mot de passe actuel ; ajout d'un compteur
+    with patch(LIST_PRMS, return_value=PRMS) as list_prms:
+        result = await hass.config_entries.options.async_init(entry.entry_id)
+        assert result["step_id"] == "init_enedis"
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_CLIENT_ID: "app"}
+        )
+        assert list_prms.call_args[0][:2] == ("app", "s")
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], {CONF_PDLS: [PRM_BASE, PRM_HPHC]}
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], _settings(on=False)
+        )
+        result = await hass.config_entries.options.async_configure(
+            result["flow_id"], _settings()
+        )
+        await hass.async_block_till_done()
+    assert entry.options[CONF_SOURCE] == SOURCE_ENEDIS
+    assert entry.options[CONF_CLIENT_SECRET] == "s"
+    assert entry.options[CONF_PDLS] == [PRM_BASE, PRM_HPHC]
+    assert CONF_TOKEN not in entry.options

@@ -144,13 +144,14 @@ def _shift(date_str: str, step: str | None) -> str:
     return (value + datetime.timedelta(minutes=minutes)).strftime("%Y-%m-%d %H:%M:%S")
 
 
-def measure_to_v5(kind: str, data: Any) -> dict[str, Any]:
+def measure_to_v5(kind: str, data: Any, shift: bool = True) -> dict[str, Any]:
     """Mesure Data Connect 2026 → ``meter_reading`` v5 lu par l'intégration.
 
     - consommation et production quotidiennes : date au format AAAA-MM-JJ ;
     - courbe de charge : la passerelle horodate le DÉBUT de l'intervalle alors
       que le code hérité attend la FIN (format Enedis v5) : on avance chaque
-      point de son pas, et on renseigne ``interval_length`` ;
+      point de son pas (``shift``), et on renseigne ``interval_length``.
+      Enedis, appelé directement, horodate déjà la fin : ``shift=False`` ;
     - puissance max : date et heure telles quelles.
     """
     grandeur = _first_grandeur(data)
@@ -168,7 +169,7 @@ def measure_to_v5(kind: str, data: Any) -> dict[str, Any]:
             step = point.get("p") or "PT30M"
             if len(date) == 16:
                 date += ":00"
-            reading["date"] = _shift(date, step)
+            reading["date"] = _shift(date, step) if shift else date[:19]
             reading["interval_length"] = step
         elif kind == TYPE_MAX_POWER:
             reading["date"] = date[:19]
@@ -312,6 +313,27 @@ def convert_answer(kind: str, body: Any, pdl: str) -> dict[str, Any]:
     if kind == TYPE_ECOWATT:
         return ecowatt_to_v1(data)
     raise ValueError(f"Type de requête inconnu : {kind}")
+
+
+def fetch(
+    kind: str, data: dict[str, Any], pdl: str, headers: dict[str, str],
+    timeout: int = 60,
+) -> dict[str, Any]:
+    """Appel de la passerelle v2 et réponse au format hérité.
+
+    Les exceptions ``requests`` (timeout, réseau) remontent à l'appelant.
+    """
+    import requests
+
+    url, query = build_request(data)
+    response = requests.get(url, params=query, headers=headers, timeout=timeout)
+    try:
+        body = response.json()
+    except ValueError:
+        body = response.text
+    if response.status_code >= 400:
+        return http_error_answer(response.status_code, body)
+    return convert_answer(kind, body, pdl)
 
 
 def list_pdls(secret: str, version: str, timeout: int = 30) -> list[dict[str, Any]]:
