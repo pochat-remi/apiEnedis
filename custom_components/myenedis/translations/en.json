@@ -41,6 +41,16 @@
                 "data_description": {
                     "token": "The client secret of your account, in Settings > API on www.v2.myelectricaldata.fr"
                 }
+            },
+            "takeover": {
+                "title": "Take over the previous version",
+                "description": "A configuration of the previous myEnedis version was found (meter {pdls}). Enter the API key of your www.v2.myelectricaldata.fr account: its sensors, their names and history will be kept, along with your settings.",
+                "data": {
+                    "token": "API key (client secret)"
+                },
+                "data_description": {
+                    "token": "The client secret of your account, in Settings > API on www.v2.myelectricaldata.fr"
+                }
             }
         },
         "error": {
@@ -54,7 +64,8 @@
         },
         "abort": {
             "already_configured": "Every meter of this account is already followed",
-            "reauth_successful": "API key updated"
+            "reauth_successful": "API key updated",
+            "old_version_installed": "The previous myEnedis version (folder custom_components/apiEnedis) is still installed: remove it (without deleting its entry), restart Home Assistant, then add the integration again."
         }
     },
     "options": {

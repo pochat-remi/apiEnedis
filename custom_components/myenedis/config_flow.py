@@ -26,6 +26,7 @@ from homeassistant.helpers.selector import (
 )
 
 from . import apiV2
+from .migration import old_domain_pdls, old_version_installed
 from .const import (  # isort:skip
     CONF_MIGRATED_FROM,
     CONF_PDLS,
@@ -196,6 +197,7 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
         self._selected = []
         self._settings = {}
         self._pending = []
+        self._old: dict[str, tuple[str, dict[str, Any]]] = {}
 
     @staticmethod
     @callback
@@ -204,6 +206,23 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
         return myEnedisOptionsFlowHandler()
 
     async def async_step_user(self, user_input=None):
+        # Configuration d'une ancienne version (domaine « myEnedis ») : reprise
+        self._old = old_domain_pdls(self.hass)
+        if self._old:
+            if await old_version_installed(self.hass):
+                return self.async_abort(reason="old_version_installed")
+            return await self.async_step_takeover(user_input)
+        return await self._token_step("user", user_input)
+
+    async def async_step_takeover(self, user_input=None):
+        """Comme « user », en reprenant les PDL et réglages de l'ancienne version."""
+        return await self._token_step(
+            "takeover",
+            user_input,
+            {"pdls": ", ".join(sorted(self._old))},
+        )
+
+    async def _token_step(self, step_id, user_input, placeholders=None):
         errors: dict[str, str] = {}
         if user_input is not None:
             token = user_input[CONF_TOKEN].strip()
@@ -214,12 +233,16 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
                 if not pdls:
                     return self.async_abort(reason="already_configured")
                 self._token, self._pdls = token, pdls
+                # Réglages de l'ancienne version proposés par défaut
+                for pdl, (_, settings) in self._old.items():
+                    self._settings.setdefault(pdl, settings)
                 return await self.async_step_pdls()
             errors["base"] = error
         return self.async_show_form(
-            step_id="user",
+            step_id=step_id,
             data_schema=vol.Schema({vol.Required(CONF_TOKEN): _SECRET_SELECTOR}),
             errors=errors,
+            description_placeholders=placeholders,
         )
 
     async def async_step_pdls(self, user_input=None):
@@ -244,21 +267,13 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
             title = names[self._selected[0]]
         else:
             title = f"MyElectricalData ({len(self._selected)} PDL)"
-        return self.async_create_entry(title=title, data={}, options=self._options())
-
-    async def async_step_import(self, import_data):
-        """Reprise d'une entrée de l'ancien domaine « myEnedis » (voir __init__)."""
-        old_id = import_data[CONF_MIGRATED_FROM]
-        self._async_abort_entries_match({CONF_MIGRATED_FROM: old_id})
-        options = import_data["options"]
-        used = _pdls_in_other_entries(self.hass, None)
-        if not options.get(CONF_PDLS) or set(options[CONF_PDLS]) <= used:
-            return self.async_abort(reason="already_configured")
-        return self.async_create_entry(
-            title=import_data.get("title") or "MyElectricalData",
-            data={CONF_MIGRATED_FROM: old_id},
-            options=options,
+        # Entrées de l'ancienne version dont un PDL est repris : leurs capteurs
+        # seront rattachés à cette entrée (même entity_id, même historique)
+        taken_over = sorted(
+            {self._old[pdl][0] for pdl in self._selected if pdl in self._old}
         )
+        data = {CONF_MIGRATED_FROM: taken_over} if taken_over else {}
+        return self.async_create_entry(title=title, data=data, options=self._options())
 
     async def async_step_reauth(self, entry_data):
         """Nouvelle clé API : entrée migrée de l'ancienne passerelle, clé révoquée."""

@@ -47,15 +47,15 @@ les majuscules dans le nom (domaine) d'une intégration, et l'ancien
    effacez le dossier `custom_components/apiEnedis`. **Ne supprimez pas
    l'entrée de l'intégration** dans Paramètres → Appareils et services :
    c'est elle qui est reprise.
-3. Redémarrez Home Assistant. L'ancienne entrée est reprise automatiquement :
-   mêmes capteurs (`sensor.myenedis_<PDL>`…), mêmes noms et pièces, même
-   historique et tableau de bord Énergie.
-4. L'intégration affiche « Réauthentification requise » : l'ancien jeton ne
-   fonctionne pas avec la passerelle v2. Saisissez la clé API de votre compte
-   MyElectricalData v2 (le PDL doit faire partie de ce compte).
+3. Redémarrez Home Assistant, puis ajoutez l'intégration (Paramètres →
+   Appareils et services → Ajouter une intégration → myEnedis). Elle
+   détecte l'ancienne configuration : saisissez la clé API de votre compte
+   MyElectricalData v2, gardez le PDL coché et validez les réglages (repris
+   de l'ancienne version). Les capteurs (`sensor.myenedis_<PDL>`…), leurs
+   noms et pièces, l'historique et le tableau de bord Énergie sont conservés.
 
-Tant que l'ancienne version reste installée, la reprise n'a pas lieu et un
-avertissement l'indique dans le journal.
+Tant que l'ancienne version reste installée, l'ajout est refusé avec un
+message qui l'indique.
 
 ## Installer l'intégration
 
@@ -263,8 +263,11 @@ data:
 
 ## Historique des versions
 
+**3.1.1** reprise de l'ancienne configuration lors de l'ajout de
+l'intégration (elle n'était pas déclenchée au redémarrage)
+
 **3.1.0** domaine `myenedis` en minuscules (exigé par Home Assistant),
-reprise automatique des entrées et capteurs de l'ancien domaine `myEnedis`
+reprise des entrées et capteurs de l'ancien domaine `myEnedis`
 
 **3.0.0** API MyElectricalData v2 (Data Connect 2026), plusieurs PDL et plusieurs comptes, compatibilité Home Assistant 2025.12+
 

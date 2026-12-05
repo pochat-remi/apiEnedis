@@ -12,22 +12,19 @@ import traceback
 from datetime import timedelta
 
 import homeassistant.helpers.config_validation as cv
-from homeassistant.config_entries import SOURCE_IMPORT, ConfigEntry
+from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
 from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.helpers.typing import ConfigType
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
-from homeassistant.loader import IntegrationNotFound, async_get_integration
 
 from . import myClientEnedis
+from .migration import v1_to_v2_options
 
 from .const import (  # isort:skip
-    CONF_CODE,
     CONF_MIGRATED_FROM,
-    OLD_DOMAIN,
     CONF_PDLS,
     CONF_PDL_SETTINGS,
     CONF_TOKEN,
@@ -59,71 +56,6 @@ SCAN_INTERVAL = timedelta(
 CONFIG_SCHEMA = cv.config_entry_only_config_schema(DOMAIN)
 
 
-def v1_to_v2_options(entry: ConfigEntry) -> dict:
-    """Options v2 d'une entrée v1 (un PDL, ancienne passerelle).
-
-    L'ancien jeton ne fonctionne pas avec la passerelle v2 : il est retiré, et
-    Home Assistant demande la nouvelle clé (réauthentification) au démarrage.
-    """
-    old = {**entry.data, **entry.options}
-    pdl = str(old.get(CONF_CODE, "")).strip()
-    settings = {
-        HC_COST: str(old.get(HC_COST, "0.0")),
-        HP_COST: str(old.get(HP_COST, "0.0")),
-        HEURESCREUSES_ON: bool(old.get(HEURESCREUSES_ON, True)),
-        HEURES_CREUSES: str(old.get(HEURES_CREUSES, "") or "").strip(),
-    }
-    if settings[HEURES_CREUSES] == "[]":
-        settings[HEURES_CREUSES] = ""
-    return {
-        CONF_TOKEN: "",
-        CONF_PDLS: [pdl] if pdl else [],
-        CONF_PDL_SETTINGS: {pdl: settings} if pdl else {},
-    }
-
-
-async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Reprend les entrées de l'ancien domaine « myEnedis ».
-
-    Home Assistant n'accepte plus de majuscule dans un domaine : l'intégration
-    s'appelle désormais « myenedis » (dossier custom_components/myenedis). Les
-    entrées de l'ancien domaine sont recréées ici ; leurs capteurs leur sont
-    ensuite rattachés (même entity_id, donc même historique), voir
-    _adopt_old_entry.
-    """
-    old_entries = hass.config_entries.async_entries(OLD_DOMAIN)
-    if not old_entries:
-        return True
-    try:
-        await async_get_integration(hass, OLD_DOMAIN)
-    except IntegrationNotFound:
-        pass
-    else:
-        _LOGGER.warning(
-            "L'ancienne version de myEnedis (dossier custom_components/apiEnedis)"
-            " est encore installée : supprimez-la puis redémarrez Home Assistant"
-            " pour reprendre ses capteurs dans la nouvelle version"
-        )
-        return True
-    for old in old_entries:
-        if old.version >= CONFIG_VERSION:
-            options = dict(old.options)
-        else:
-            options = v1_to_v2_options(old)
-        hass.async_create_task(
-            hass.config_entries.flow.async_init(
-                DOMAIN,
-                context={"source": SOURCE_IMPORT},
-                data={
-                    CONF_MIGRATED_FROM: old.entry_id,
-                    "title": old.title,
-                    "options": options,
-                },
-            )
-        )
-    return True
-
-
 async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Entrée v1 → v2 : le PDL et ses réglages sont gardés, la clé est demandée."""
     if entry.version > CONFIG_VERSION:
@@ -144,13 +76,19 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     return True
 
 
-async def _adopt_old_entry(hass: HomeAssistant, entry: ConfigEntry) -> None:
-    """Rattache à cette entrée les capteurs de l'entrée « myEnedis » reprise,
-    puis supprime celle-ci. Les entity_id ne changent pas : historique,
+async def _adopt_old_entries(hass: HomeAssistant, entry: ConfigEntry) -> None:
+    """Rattache à cette entrée les capteurs des entrées « myEnedis » reprises,
+    puis supprime celles-ci. Les entity_id ne changent pas : historique,
     statistiques et tableau de bord Énergie continuent."""
-    old_id = entry.data.get(CONF_MIGRATED_FROM)
-    if not old_id or hass.config_entries.async_get_entry(old_id) is None:
-        return
+    old_ids = entry.data.get(CONF_MIGRATED_FROM) or []
+    if isinstance(old_ids, str):
+        old_ids = [old_ids]
+    for old_id in old_ids:
+        if hass.config_entries.async_get_entry(old_id) is not None:
+            await _adopt_old_entry(hass, entry, old_id)
+
+
+async def _adopt_old_entry(hass: HomeAssistant, entry: ConfigEntry, old_id: str):
     ent_reg = er.async_get(hass)
     for ent in er.async_entries_for_config_entry(ent_reg, old_id):
         try:
@@ -173,7 +111,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     """Set up a MyElectricalData account from a config entry."""
     hass.data.setdefault(DOMAIN, {})
 
-    await _adopt_old_entry(hass, entry)
+    await _adopt_old_entries(hass, entry)
 
     token = entry.options.get(CONF_TOKEN, "")
     if not token:

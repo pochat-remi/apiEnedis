@@ -41,6 +41,16 @@
                 "data_description": {
                     "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
                 }
+            },
+            "takeover": {
+                "title": "Reprise de l'ancienne version",
+                "description": "Une configuration de l'ancienne version de myEnedis a été trouvée (PDL {pdls}). Saisissez la clé API de votre compte www.v2.myelectricaldata.fr : ses capteurs, leurs noms et leur historique seront repris, ainsi que vos réglages.",
+                "data": {
+                    "token": "Clé API (secret client)"
+                },
+                "data_description": {
+                    "token": "Le « secret client » de votre compte, dans Paramètres > API sur www.v2.myelectricaldata.fr"
+                }
             }
         },
         "error": {
@@ -54,7 +64,8 @@
         },
         "abort": {
             "already_configured": "Tous les PDL de ce compte sont déjà suivis",
-            "reauth_successful": "Clé API mise à jour"
+            "reauth_successful": "Clé API mise à jour",
+            "old_version_installed": "L'ancienne version de myEnedis (dossier custom_components/apiEnedis) est encore installée : supprimez-la (sans supprimer son entrée), redémarrez Home Assistant, puis ajoutez à nouveau l'intégration."
         }
     },
     "options": {

@@ -9,7 +9,6 @@ from homeassistant.config_entries import ConfigEntryState
 from homeassistant.data_entry_flow import FlowResultType
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
-from homeassistant.setup import async_setup_component
 from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.myenedis.const import (
@@ -299,60 +298,77 @@ def _old_domain_entry(hass):
 
 
 async def test_old_domain_entry_is_taken_over(hass, no_update):
-    """Domaine « myEnedis » → « myenedis » : mêmes capteurs, même historique."""
-    old = _old_domain_entry(hass)
+    """Domaine « myEnedis » → « myenedis » : l'ajout de l'intégration reprend
+    l'ancienne entrée, ses réglages et ses capteurs (même historique).
 
-    assert await async_setup_component(hass, DOMAIN, {})
+    Comme dans un vrai Home Assistant, l'intégration n'est chargée par rien
+    d'autre que cet ajout : aucune entrée « myenedis » n'existe au départ.
+    """
+    old = _old_domain_entry(hass)
+    await hass.async_block_till_done()
+    assert DOMAIN not in hass.config.components
+
+    result = await hass.config_entries.flow.async_init(
+        DOMAIN, context={"source": config_entries.SOURCE_USER}
+    )
+    assert result["step_id"] == "takeover"
+    assert result["description_placeholders"] == {"pdls": PDL_A}
+    with patch(LIST_PDLS, return_value=PDLS):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_TOKEN: "nouvelle"}
+        )
+    assert result["step_id"] == "pdls"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PDLS: [PDL_A]}
+    )
+    # Réglages de l'ancienne version proposés par défaut
+    assert result["step_id"] == "pdl_settings"
+    defaults = result["data_schema"]({})
+    assert defaults[HC_COST] == "0.1612" and defaults[HP_COST] == "0.2068"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], defaults
+    )
     await hass.async_block_till_done()
 
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    new = result["result"]
+    assert new.data == {CONF_MIGRATED_FROM: [old.entry_id]}
+    assert new.options[CONF_TOKEN] == "nouvelle"
+    assert new.options[CONF_PDL_SETTINGS][PDL_A] == _settings(
+        hc="0.1612", hp="0.2068"
+    )
+    assert new.state is ConfigEntryState.LOADED
     assert hass.config_entries.async_get_entry(old.entry_id) is None
-    entries = hass.config_entries.async_entries(DOMAIN)
-    assert len(entries) == 1
-    new = entries[0]
-    assert new.title == PDL_A
-    assert new.data == {CONF_MIGRATED_FROM: old.entry_id}
-    assert new.options == {
-        CONF_TOKEN: "",
-        CONF_PDLS: [PDL_A],
-        CONF_PDL_SETTINGS: {PDL_A: _settings(hc="0.1612", hp="0.2068")},
-    }
+
     registry = er.async_get(hass)
     main = registry.async_get(f"sensor.myenedis_{PDL_A}")
     assert main.platform == DOMAIN
     assert main.config_entry_id == new.entry_id
     assert main.name == "Linky maison"
     assert registry.async_get(f"sensor.myenedis_{PDL_A}_tempo").platform == DOMAIN
-
-    # Nouvelle clé demandée, puis les capteurs repartent sous le même entity_id
-    flows = hass.config_entries.flow.async_progress()
-    assert [f["context"]["source"] for f in flows] == ["reauth"]
-    with patch(LIST_PDLS, return_value=PDLS):
-        result = await hass.config_entries.flow.async_configure(
-            flows[0]["flow_id"], {CONF_TOKEN: "nouvelle"}
-        )
-        await hass.async_block_till_done()
-    assert result["reason"] == "reauth_successful"
-    assert new.state is ConfigEntryState.LOADED
     assert hass.states.get(f"sensor.myenedis_{PDL_A}") is not None
     entity_ids = {
         e.entity_id for e in er.async_entries_for_config_entry(registry, new.entry_id)
     }
     assert not any(eid.endswith("_2") for eid in entity_ids)
-    assert f"sensor.myenedis_{PDL_A}_tempo" in entity_ids
+    assert hass.config_entries.flow.async_progress() == []
 
-    # Pas de seconde reprise au redémarrage
+    # Rechargement : rien à reprendre une seconde fois
     await hass.config_entries.async_reload(new.entry_id)
     await hass.async_block_till_done()
+    assert new.state is ConfigEntryState.LOADED
     assert len(hass.config_entries.async_entries(DOMAIN)) == 1
 
 
-async def test_old_domain_still_installed_is_left_alone(hass, no_update, caplog):
+async def test_old_domain_still_installed(hass, no_update):
     old = _old_domain_entry(hass)
     with patch(
-        "custom_components.myenedis.async_get_integration", return_value=object()
+        "custom_components.myenedis.migration.async_get_integration",
+        return_value=object(),
     ):
-        assert await async_setup_component(hass, DOMAIN, {})
-        await hass.async_block_till_done()
+        result = await hass.config_entries.flow.async_init(
+            DOMAIN, context={"source": config_entries.SOURCE_USER}
+        )
+    assert result["type"] is FlowResultType.ABORT
+    assert result["reason"] == "old_version_installed"
     assert hass.config_entries.async_get_entry(old.entry_id) is not None
-    assert hass.config_entries.async_entries(DOMAIN) == []
-    assert "encore installée" in caplog.text
