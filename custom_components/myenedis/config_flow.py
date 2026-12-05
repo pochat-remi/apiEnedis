@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import ast
 import logging
+import re
 from typing import Any
 
 import homeassistant.helpers.config_validation as cv
@@ -34,6 +35,7 @@ from homeassistant.helpers.selector import (
 from . import apiDirect, apiV2
 from .migration import old_domain_pdls, old_version_installed
 from .const import (  # isort:skip
+    CONF_MANUAL_PDLS,
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
     CONF_MIGRATED_FROM,
@@ -96,6 +98,35 @@ async def _fetch_enedis_pdls(
     if not pdls:
         return [], "no_pdl_enedis"
     return pdls, None
+
+
+async def _check_enedis_pdls(
+    hass, client_id: str, secret: str, prms: list[str]
+) -> tuple[str | None, str]:
+    """Vérifie l'accès de l'application à chaque PRM : (clé d'erreur, PRM)."""
+    for prm in prms:
+        try:
+            await hass.async_add_executor_job(
+                apiDirect.check_pdl, client_id, secret, __VERSION__, prm
+            )
+        except apiDirect.NotSubscribedError:
+            return "contract_not_subscribed", prm
+        except PermissionError:
+            return "prm_refused", prm
+        except LookupError:
+            return "prm_unknown", prm
+        except ConnectionError as exc:
+            _LOGGER.warning("Enedis injoignable : %s", exc)
+            return "cannot_connect_enedis", prm
+    return None, ""
+
+
+def _parse_prms(text: str) -> list[str] | None:
+    """PRM saisis (séparés par des espaces, virgules...), None si invalide."""
+    prms = re.findall(r"\d+", text or "")
+    if not prms or any(len(prm) != 14 for prm in prms):
+        return None
+    return list(dict.fromkeys(prms))
 
 
 def _enedis_schema(client_id: str = "", secret_required: bool = True) -> vol.Schema:
@@ -192,6 +223,44 @@ class _PdlSettingsMixin:
     def _names(self) -> dict[str, str]:
         return {p["usage_point_id"]: _pdl_label(p) for p in self._pdls}
 
+    def _used_elsewhere(self) -> set[str]:
+        """PDL suivis par les autres entrées."""
+        raise NotImplementedError
+
+    def _manual_default(self) -> str:
+        return ""
+
+    async def async_step_enedis_manual(self, user_input=None):
+        """PRM saisis à la main : Enedis n'en a listé aucun pour l'application."""
+        errors: dict[str, str] = {}
+        text = self._manual_default()
+        bad = ""
+        if user_input is not None:
+            text = user_input.get(CONF_MANUAL_PDLS, "")
+            prms = _parse_prms(text)
+            if prms is None:
+                errors[CONF_MANUAL_PDLS] = "invalid_prm"
+            else:
+                used = [prm for prm in prms if prm in self._used_elsewhere()]
+                if used:
+                    errors[CONF_MANUAL_PDLS], bad = "prm_already_followed", used[0]
+                else:
+                    error, bad = await _check_enedis_pdls(
+                        self.hass, self._client_id, self._token, prms
+                    )
+                    if error is None:
+                        self._pdls = [{"usage_point_id": p, "name": ""} for p in prms]
+                        return await self.async_step_pdls()
+                    errors["base"] = error
+        return self.async_show_form(
+            step_id="enedis_manual",
+            data_schema=vol.Schema(
+                {vol.Required(CONF_MANUAL_PDLS, default=text): cv.string}
+            ),
+            errors=errors,
+            description_placeholders={"prm": bad},
+        )
+
     async def _next_settings_step(self):
         if self._pending:
             return await self.async_step_pdl_settings()
@@ -281,13 +350,18 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
             client_id = user_input[CONF_CLIENT_ID].strip()
             secret = user_input[CONF_CLIENT_SECRET].strip()
             pdls, error = await _fetch_enedis_pdls(self.hass, client_id, secret)
+            if error in (None, "no_pdl_enedis"):
+                self._source = SOURCE_ENEDIS
+                self._client_id, self._token = client_id, secret
+            if error == "no_pdl_enedis":
+                # Application acceptée, mais aucun PRM listé : saisie manuelle
+                return await self.async_step_enedis_manual()
             if error is None:
-                used = _pdls_in_other_entries(self.hass, None)
+                used = self._used_elsewhere()
                 pdls = [p for p in pdls if p["usage_point_id"] not in used]
                 if not pdls:
                     return self.async_abort(reason="already_configured")
-                self._source = SOURCE_ENEDIS
-                self._client_id, self._token, self._pdls = client_id, secret, pdls
+                self._pdls = pdls
                 return await self.async_step_pdls()
             errors["base"] = error
         return self.async_show_form(
@@ -295,6 +369,9 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
             data_schema=_enedis_schema(client_id),
             errors=errors,
         )
+
+    def _used_elsewhere(self) -> set[str]:
+        return _pdls_in_other_entries(self.hass, None)
 
     async def async_step_takeover(self, user_input=None):
         """Comme « user », en reprenant les PDL et réglages de l'ancienne version."""
@@ -374,10 +451,17 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
         if user_input is not None:
             client_id = user_input[CONF_CLIENT_ID].strip()
             secret = user_input[CONF_CLIENT_SECRET].strip()
+            followed = entry.options.get(CONF_PDLS, [])
             pdls, error = await _fetch_enedis_pdls(self.hass, client_id, secret)
+            if error == "no_pdl_enedis":
+                # Aucun PRM listé : on vérifie l'accès à chaque PRM suivi
+                error, _ = await _check_enedis_pdls(
+                    self.hass, client_id, secret, followed
+                )
+                pdls = [{"usage_point_id": p} for p in followed] if error is None else []
             if error is None:
                 available = {p["usage_point_id"] for p in pdls}
-                if all(pdl in available for pdl in entry.options.get(CONF_PDLS, [])):
+                if all(pdl in available for pdl in followed):
                     return self.async_update_reload_and_abort(
                         entry,
                         options={
@@ -477,12 +561,15 @@ class myEnedisOptionsFlowHandler(_PdlSettingsMixin, config_entries.OptionsFlow):
                 CONF_CLIENT_SECRET, ""
             )
             pdls, error = await _fetch_enedis_pdls(self.hass, client_id, secret)
-            if error is None:
-                used = _pdls_in_other_entries(self.hass, self.config_entry.entry_id)
+            if error in (None, "no_pdl_enedis"):
                 self._source = SOURCE_ENEDIS
                 self._client_id, self._token = client_id, secret
-                self._pdls = [p for p in pdls if p["usage_point_id"] not in used]
                 self._settings = dict(options.get(CONF_PDL_SETTINGS, {}))
+            if error == "no_pdl_enedis":
+                return await self.async_step_enedis_manual()
+            if error is None:
+                used = self._used_elsewhere()
+                self._pdls = [p for p in pdls if p["usage_point_id"] not in used]
                 return await self.async_step_pdls()
             errors["base"] = error
         return self.async_show_form(
@@ -508,6 +595,12 @@ class myEnedisOptionsFlowHandler(_PdlSettingsMixin, config_entries.OptionsFlow):
             ),
             errors=errors,
         )
+
+    def _used_elsewhere(self) -> set[str]:
+        return _pdls_in_other_entries(self.hass, self.config_entry.entry_id)
+
+    def _manual_default(self) -> str:
+        return ", ".join(self.config_entry.options.get(CONF_PDLS, []))
 
     async def _finish(self):
         return self.async_create_entry(title="", data=self._options())

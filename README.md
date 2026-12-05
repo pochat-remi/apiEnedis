@@ -154,6 +154,9 @@ interroger Enedis directement, sans MyElectricalData :
    Enedis*, puis saisissez l'**identifiant** (API Key / Consumer Key) et le
    **mot de passe** (API Secret / Consumer Secret) de l'application. Comme la
    clé MyElectricalData, ils ne se saisissent que dans Home Assistant.
+   Si Enedis ne liste aucun compteur pour l'application, saisissez vos
+   numéros de PRM (14 chiffres) : l'accès de l'application à chacun est
+   vérifié.
 
 Limites : Tempo et EcoWatt (données RTE, identiques pour tous) ne sont pas
 fournis par cet accès, et l'API titulaire ne donne pas la puissance souscrite.
@@ -292,6 +295,10 @@ data:
 
 
 ## Historique des versions
+
+**3.2.1** accès direct Enedis : saisie manuelle des PRM quand Enedis n'en
+liste aucun, lecture plus tolérante de la liste et réponse décrite dans le
+journal
 
 **3.2.0** accès direct aux API Enedis avec une application de l'espace
 client entreprise (compteurs professionnels) ; les plages heures creuses

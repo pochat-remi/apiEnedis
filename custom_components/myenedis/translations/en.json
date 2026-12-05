@@ -32,6 +32,16 @@
                     "client_secret": "« Copier » button next to the application's password"
                 }
             },
+            "enedis_manual": {
+                "title": "PRM numbers",
+                "description": "Enedis listed no meter for this application. Enter the PRM numbers (14 digits, on your bills or in the business area) to follow, separated by commas. The application's access to each one is checked.",
+                "data": {
+                    "manual_pdls": "PRM numbers"
+                },
+                "data_description": {
+                    "manual_pdls": "For example: 30000000000001, 30000000000002"
+                }
+            },
             "pdls": {
                 "title": "Meters to follow",
                 "description": "Each selected meter (PDL) becomes a device with its own sensors.",
@@ -93,7 +103,12 @@
             "cannot_connect_enedis": "Enedis cannot be reached, try again later",
             "no_pdl_enedis": "No meter found for this application",
             "not_subscribed": "The usagepointid_perimeter_synch API is not added to your application",
-            "pdl_not_in_application": "This application does not give access to all the PDLs of this entry"
+            "pdl_not_in_application": "This application does not give access to all the PDLs of this entry",
+            "invalid_prm": "A PRM number has 14 digits",
+            "prm_already_followed": "PRM {prm} is already followed by another entry",
+            "prm_refused": "Enedis refuses this application access to PRM {prm}",
+            "prm_unknown": "PRM {prm} unknown to Enedis",
+            "contract_not_subscribed": "The customer_contract_summary API is not added to your application"
         },
         "abort": {
             "already_configured": "Every meter of this account is already followed",
@@ -119,6 +134,16 @@
                 "data": {
                     "client_id": "Identifier (API Key / Consumer Key)",
                     "client_secret": "New password (optional)"
+                }
+            },
+            "enedis_manual": {
+                "title": "PRM numbers",
+                "description": "Enedis listed no meter for this application. Enter the PRM numbers (14 digits, on your bills or in the business area) to follow, separated by commas. The application's access to each one is checked.",
+                "data": {
+                    "manual_pdls": "PRM numbers"
+                },
+                "data_description": {
+                    "manual_pdls": "For example: 30000000000001, 30000000000002"
                 }
             },
             "pdls": {
@@ -154,7 +179,12 @@
             "cannot_connect_enedis": "Enedis cannot be reached, try again later",
             "no_pdl_enedis": "No meter found for this application",
             "not_subscribed": "The usagepointid_perimeter_synch API is not added to your application",
-            "pdl_not_in_application": "This application does not give access to all the PDLs of this entry"
+            "pdl_not_in_application": "This application does not give access to all the PDLs of this entry",
+            "invalid_prm": "A PRM number has 14 digits",
+            "prm_already_followed": "PRM {prm} is already followed by another entry",
+            "prm_refused": "Enedis refuses this application access to PRM {prm}",
+            "prm_unknown": "PRM {prm} unknown to Enedis",
+            "contract_not_subscribed": "The customer_contract_summary API is not added to your application"
         }
     }
 }

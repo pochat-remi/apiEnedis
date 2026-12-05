@@ -25,11 +25,15 @@ Aucune dépendance à Home Assistant : le module est testable seul.
 """
 from __future__ import annotations
 
+import logging
+import re
 import threading
 import time
 from typing import Any
 
 from . import apiV2
+
+_LOGGER = logging.getLogger(__name__)
 
 BASE_URL = "https://gw.ext.prod.api.enedis.fr"
 TOKEN_URL = f"{BASE_URL}/oauth2/v3/token"
@@ -321,19 +325,58 @@ def _fetch_contract(pdl, client_id, secret, version, timeout) -> dict[str, Any]:
     return contract_to_v5(body, comptage, pdl)
 
 
-def list_pdls(
-    client_id: str, secret: str, version: str, timeout: int = 30
-) -> list[dict[str, Any]]:
-    """PRM du titulaire, pour l'écran de configuration.
+_PRM = re.compile(r"^\d{14}$")
 
-    Lève ``PermissionError`` si l'identifiant ou le secret est refusé,
-    ``NotSubscribedError`` si l'API de périmètre n'est pas ajoutée à
-    l'application, ``ConnectionError`` sinon.
+
+def _find_prms(body: Any) -> list[str]:
+    """Numéros de PRM d'une réponse de périmètre.
+
+    Le Swagger les place dans ``query_parameters.usage_point_id`` ; on les
+    cherche aussi ailleurs (tout identifiant de 14 chiffres sous une clé
+    contenant « usage_point »), pour ne pas dépendre d'une variante du format.
     """
+    found: list[str] = []
+
+    def walk(value: Any, inside: bool) -> None:
+        if isinstance(value, dict):
+            for key, item in value.items():
+                walk(item, inside or "usage_point" in str(key).lower())
+        elif isinstance(value, list):
+            for item in value:
+                walk(item, inside)
+        elif inside and value is not None and _PRM.match(str(value)):
+            if str(value) not in found:
+                found.append(str(value))
+
+    walk(body, False)
+    return found
+
+
+def _page_count(body: Any) -> int:
+    query = body.get("query_parameters") if isinstance(body, dict) else None
+    if not isinstance(query, dict):
+        query = body if isinstance(body, dict) else {}
+    try:
+        return max(int(query.get("page_total_count") or 1), 1)
+    except (TypeError, ValueError):
+        return 1
+
+
+def _describe(body: Any) -> str:
+    """Forme d'une réponse pour le journal (clés et longueurs, pas de secret)."""
+    if isinstance(body, dict):
+        return "{" + ", ".join(f"{k}: {_describe(v)}" for k, v in body.items()) + "}"
+    if isinstance(body, list):
+        return f"liste de {len(body)}" + (f" [{_describe(body[0])}]" if body else "")
+    return type(body).__name__
+
+
+def _perimeter(
+    client_id: str, secret: str, version: str, timeout: int, request: dict[str, Any]
+) -> list[str]:
     import requests
 
-    TOKENS.clear(client_id)  # identifiants peut-être changés
-    pdls: list[dict[str, Any]] = []
+    prms: list[str] = []
     page, pages = 1, 1
     while page <= pages:
         try:
@@ -344,7 +387,7 @@ def list_pdls(
                 secret,
                 version,
                 timeout,
-                json={"page_number": page},
+                json={**request, "page_number": page},
             )
         except requests.exceptions.RequestException as exc:
             raise ConnectionError(str(exc)) from exc
@@ -354,22 +397,85 @@ def list_pdls(
         if response.status_code in (401, 403):
             raise PermissionError("Accès refusé")
         if response.status_code >= 400 or not isinstance(body, dict):
+            _LOGGER.warning(
+                "Périmètre Enedis %s : HTTP %s, %s",
+                request or "sans filtre",
+                response.status_code,
+                str(body)[:300],
+            )
             raise ConnectionError(f"Enedis a répondu {response.status_code}")
-        query = body.get("query_parameters") or {}
-        for pdl in query.get("usage_point_id") or []:
-            pdl = str(pdl)
-            if len(pdl) == 14 and pdl not in {p["usage_point_id"] for p in pdls}:
-                pdls.append(
-                    {
-                        "usage_point_id": pdl,
-                        "name": "",
-                        "has_consumption": True,
-                        "has_production": False,
-                    }
-                )
-        try:
-            pages = int(query.get("page_total_count") or 1)
-        except (TypeError, ValueError):
-            pages = 1
+        found = _find_prms(body)
+        if not found:
+            _LOGGER.warning(
+                "Périmètre Enedis %s, page %s : aucun PRM dans la réponse (%s)",
+                request or "sans filtre",
+                page,
+                _describe(body)[:500],
+            )
+        prms += [prm for prm in found if prm not in prms]
+        pages = _page_count(body)
         page += 1
-    return pdls
+    return prms
+
+
+# Si la recherche sans filtre ne rend rien, on la refait filtrée par segment
+_SEGMENTS = ["C1", "C2", "C3", "C4", "C5", "P1", "P2", "P3", "P4"]
+
+
+def list_pdls(
+    client_id: str, secret: str, version: str, timeout: int = 30
+) -> list[dict[str, Any]]:
+    """PRM du titulaire, pour l'écran de configuration.
+
+    Lève ``PermissionError`` si l'identifiant ou le secret est refusé,
+    ``NotSubscribedError`` si l'API de périmètre n'est pas ajoutée à
+    l'application, ``ConnectionError`` sinon. Une liste vide n'est pas une
+    erreur : les PRM peuvent alors être saisis à la main.
+    """
+    TOKENS.clear(client_id)  # identifiants peut-être changés
+    prms = _perimeter(client_id, secret, version, timeout, {})
+    if not prms:
+        try:
+            prms = _perimeter(
+                client_id, secret, version, timeout, {"segment": _SEGMENTS}
+            )
+        except ConnectionError:
+            prms = []
+    return [
+        {"usage_point_id": prm, "name": "", "has_consumption": True,
+         "has_production": False}
+        for prm in prms
+    ]
+
+
+def check_pdl(
+    client_id: str, secret: str, version: str, pdl: str, timeout: int = 30
+) -> None:
+    """Vérifie que l'application a accès au PRM (synthèse contractuelle).
+
+    Lève ``LookupError`` si le PRM est inconnu, ``PermissionError`` si
+    l'application n'y a pas accès (``NotSubscribedError`` si l'API
+    customer_contract_summary n'est pas ajoutée), ``ConnectionError`` sinon.
+    """
+    import requests
+
+    try:
+        response = _authorized_call(
+            "GET", f"{CONTRACT_SUMMARY_URL}/{pdl}", client_id, secret, version, timeout
+        )
+    except requests.exceptions.RequestException as exc:
+        raise ConnectionError(str(exc)) from exc
+    if response.status_code < 400:
+        return
+    body = _json(response)
+    _LOGGER.warning(
+        "Synthèse contractuelle Enedis du PRM %s : HTTP %s, %s",
+        pdl, response.status_code, str(body)[:300],
+    )
+    if response.status_code == 403 and _is_not_subscribed(body):
+        raise NotSubscribedError("customer_contract_summary")
+    if response.status_code in (401, 403):
+        raise PermissionError(pdl)
+    if response.status_code in (400, 404):
+        raise LookupError(pdl)
+    raise ConnectionError(f"Enedis a répondu {response.status_code}")

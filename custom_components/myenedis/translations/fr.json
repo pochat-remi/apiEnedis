@@ -32,6 +32,16 @@
                     "client_secret": "Bouton « Copier » à côté du mot de passe de l'application"
                 }
             },
+            "enedis_manual": {
+                "title": "Numéros de PRM",
+                "description": "Enedis n'a listé aucun compteur pour cette application. Saisissez les numéros de PRM (14 chiffres, sur vos factures ou dans l'espace entreprise) à suivre, séparés par des virgules. L'accès de l'application à chacun est vérifié.",
+                "data": {
+                    "manual_pdls": "Numéros de PRM"
+                },
+                "data_description": {
+                    "manual_pdls": "Par exemple : 30000000000001, 30000000000002"
+                }
+            },
             "pdls": {
                 "title": "PDL à suivre",
                 "description": "Chaque PDL coché devient un appareil avec ses propres capteurs.",
@@ -93,7 +103,12 @@
             "cannot_connect_enedis": "Enedis est injoignable, réessayez plus tard",
             "no_pdl_enedis": "Aucun compteur trouvé pour cette application",
             "not_subscribed": "L'API usagepointid_perimeter_synch n'est pas ajoutée à votre application",
-            "pdl_not_in_application": "Cette application ne donne pas accès à tous les PDL de cette entrée"
+            "pdl_not_in_application": "Cette application ne donne pas accès à tous les PDL de cette entrée",
+            "invalid_prm": "Un numéro de PRM compte 14 chiffres",
+            "prm_already_followed": "Le PRM {prm} est déjà suivi par une autre entrée",
+            "prm_refused": "Enedis refuse à cette application l'accès au PRM {prm}",
+            "prm_unknown": "PRM {prm} inconnu d'Enedis",
+            "contract_not_subscribed": "L'API customer_contract_summary n'est pas ajoutée à votre application"
         },
         "abort": {
             "already_configured": "Tous les PDL de ce compte sont déjà suivis",
@@ -119,6 +134,16 @@
                 "data": {
                     "client_id": "Identifiant (API Key / Consumer Key)",
                     "client_secret": "Nouveau mot de passe (facultatif)"
+                }
+            },
+            "enedis_manual": {
+                "title": "Numéros de PRM",
+                "description": "Enedis n'a listé aucun compteur pour cette application. Saisissez les numéros de PRM (14 chiffres, sur vos factures ou dans l'espace entreprise) à suivre, séparés par des virgules. L'accès de l'application à chacun est vérifié.",
+                "data": {
+                    "manual_pdls": "Numéros de PRM"
+                },
+                "data_description": {
+                    "manual_pdls": "Par exemple : 30000000000001, 30000000000002"
                 }
             },
             "pdls": {
@@ -154,7 +179,12 @@
             "cannot_connect_enedis": "Enedis est injoignable, réessayez plus tard",
             "no_pdl_enedis": "Aucun compteur trouvé pour cette application",
             "not_subscribed": "L'API usagepointid_perimeter_synch n'est pas ajoutée à votre application",
-            "pdl_not_in_application": "Cette application ne donne pas accès à tous les PDL de cette entrée"
+            "pdl_not_in_application": "Cette application ne donne pas accès à tous les PDL de cette entrée",
+            "invalid_prm": "Un numéro de PRM compte 14 chiffres",
+            "prm_already_followed": "Le PRM {prm} est déjà suivi par une autre entrée",
+            "prm_refused": "Enedis refuse à cette application l'accès au PRM {prm}",
+            "prm_unknown": "PRM {prm} inconnu d'Enedis",
+            "contract_not_subscribed": "L'API customer_contract_summary n'est pas ajoutée à votre application"
         }
     }
 }
