@@ -149,10 +149,15 @@ class manageSensorState:
         end = datetime.datetime.now() + datetime.timedelta(hours=12)
         end = end.replace(minute=0, second=0, microsecond=0)
         status_counts["forecast"] = {}
-        for maDate in self._myDataEnedis.getEcoWatt().getValue().keys():
+        # Pas encore de données (appel pas encore fait ou en erreur) : 0 au
+        # lieu d'un dictionnaire
+        values = self._myDataEnedis.getEcoWatt().getValue()
+        if not isinstance(values, dict):
+            values = {}
+        for maDate in values.keys():
             if (maDate >= today) and (maDate < end):
                 clef = maDate.strftime(format="%H h")
-                valeur = self._myDataEnedis.getEcoWatt().getValue()[maDate]
+                valeur = values[maDate]
                 # valeur = random.randrange(3) + 1 # pour mettre des valeurs aléatoire
                 status_counts["forecast"][clef] = valeur
         status_counts["begin"] = today
@@ -179,10 +184,15 @@ class manageSensorState:
         end = datetime.datetime.now() + datetime.timedelta(days=3)
         end = end.replace(minute=0, second=0, microsecond=0)
         status_counts["forecast"] = {}
-        for maDate in self._myDataEnedis.getTempo().getValue().keys():
+        # Pas encore de données (appel pas encore fait ou en erreur) : 0 au
+        # lieu d'un dictionnaire
+        values = self._myDataEnedis.getTempo().getValue()
+        if not isinstance(values, dict):
+            values = {}
+        for maDate in values.keys():
             if (maDate >= today) and (maDate < end):
                 clef = maDate.strftime(format="%Y-%m-%d")
-                valeur = self._myDataEnedis.getTempo().getValue()[maDate]
+                valeur = values[maDate]
                 # valeur = random.randrange(3) + 1 # pour mettre des valeurs aléatoire
                 status_counts["forecast"][clef] = valeur
                 if maDate == today:

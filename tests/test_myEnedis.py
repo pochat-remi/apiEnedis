@@ -801,3 +801,16 @@ def test_error_contract():
         myE.updateContract(dataJson)
     except:
         print(myE.getErrorLastCall())
+
+
+def test_tempo_ecowatt_without_data():
+    """Appel Tempo/EcoWatt en erreur (valeur 0) : capteurs vides, pas d'exception."""
+    myE = myClientEnedis("myToken", "12345678901234")
+    myE.getTempo()._value = 0
+    myE.getEcoWatt()._value = 0
+    mSS = manageSensorState()
+    mSS.init(myE, version="v3")
+    status, state = mSS.getStatusTempo()
+    assert status["forecast"] == {} and state == ""
+    status, _ = mSS.getStatusEcoWatt()
+    assert status["forecast"] == {}
