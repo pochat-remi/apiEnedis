@@ -35,13 +35,27 @@ EcoWatt) via la passerelle [MyElectricalData](https://www.v2.myelectricaldata.fr
    MyElectricalData. Elle se saisit uniquement dans Home Assistant : ne la
    publiez pas (forum, ticket, capture d'écran).
 
-## Mise à jour depuis la version 2
+## Mise à jour depuis une ancienne version (2.x ou dépôt saniho)
 
-Après la mise à jour et le redémarrage, Home Assistant affiche
-« Réauthentification requise » sur l'intégration : l'ancien jeton ne
-fonctionne pas avec la passerelle v2. Cliquez sur **Reconfigurer** et
-saisissez la clé API de votre compte MyElectricalData v2 (le PDL doit faire
-partie de ce compte). Vos réglages et vos entités sont conservés.
+Depuis la version 3.1, l'intégration s'appelle `myenedis` (en minuscules) et
+s'installe dans `custom_components/myenedis` : Home Assistant refuse désormais
+les majuscules dans le nom (domaine) d'une intégration, et l'ancien
+`myEnedis` ne peut plus être ajouté.
+
+1. Installez cette version (voir ci-dessous).
+2. Supprimez l'ancienne : dans HACS, `myEnedis sensor` → ⋮ → Supprimer, ou
+   effacez le dossier `custom_components/apiEnedis`. **Ne supprimez pas
+   l'entrée de l'intégration** dans Paramètres → Appareils et services :
+   c'est elle qui est reprise.
+3. Redémarrez Home Assistant. L'ancienne entrée est reprise automatiquement :
+   mêmes capteurs (`sensor.myenedis_<PDL>`…), mêmes noms et pièces, même
+   historique et tableau de bord Énergie.
+4. L'intégration affiche « Réauthentification requise » : l'ancien jeton ne
+   fonctionne pas avec la passerelle v2. Saisissez la clé API de votre compte
+   MyElectricalData v2 (le PDL doit faire partie de ce compte).
+
+Tant que l'ancienne version reste installée, la reprise n'a pas lieu et un
+avertissement l'indique dans le journal.
 
 ## Installer l'intégration
 
@@ -110,8 +124,8 @@ partie de ce compte). Vos réglages et vos entités sont conservés.
   <summary><b>Manuellement (à faire à chaque mise à jour)</b></summary>
 
 - Dans votre propre dossier `custom_components`, créez un dossier nommé
-  `apiEnedis` puis, copiez tout le contenu du dossier
-  [apiEnedis](https://github.com/pochat-remi/apiEnedis/tree/main/custom_components/apiEnedis)
+  `myenedis` puis, copiez tout le contenu du dossier
+  [myenedis](https://github.com/pochat-remi/apiEnedis/tree/main/custom_components/myenedis)
   dedans.
 
 - Cliquez sur le bouton `Redémarrer` dans la zone `Gestion du serveur`
@@ -221,7 +235,7 @@ Puis, passer en mode `YAML` et copiez-collez le code suivant, puis cliquez
 ```yaml
 service: logger.set_level
 data:
-  myEnedis: debug
+  custom_components.myenedis: debug
 
 ```
 
@@ -230,7 +244,8 @@ En image:
 <p align="center"><img src="./img/ha_debug.png" width="300"/></p>
 
 Le fichier `config/home-assistant.log` se remplit alors de pleins de traces
-de débogue lié à `apiEnedis` connu comme `myEnedis` dans Home Assistant.
+de débogue de l'intégration `myenedis`. Le bouton « Activer la journalisation
+de débogage » de la page de l'intégration fonctionne aussi.
 
 
 Ceci continue jusqu'au redémarrage de Home Assistant ou jusqu'à ce que vous
@@ -240,13 +255,16 @@ exécutez de la même manière que pour l'activation:
 ```yaml
 service: logger.set_level
 data:
-  myEnedis: warning
+  custom_components.myenedis: warning
 
 ```
 </details>
 
 
 ## Historique des versions
+
+**3.1.0** domaine `myenedis` en minuscules (exigé par Home Assistant),
+reprise automatique des entrées et capteurs de l'ancien domaine `myEnedis`
 
 **3.0.0** API MyElectricalData v2 (Data Connect 2026), plusieurs PDL et plusieurs comptes, compatibilité Home Assistant 2025.12+
 

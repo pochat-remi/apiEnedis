@@ -1,7 +1,7 @@
 """Tests des conversions de l'API MyElectricalData v2 vers les formats hérités."""
 from __future__ import annotations
 
-from custom_components.apiEnedis import apiV2
+from custom_components.myenedis import apiV2
 
 PDL = "12345678901234"
 
@@ -154,7 +154,7 @@ def test_contract_offpeak_variants():
 
 def test_contract_parsed_by_integration():
     """Le contrat converti est lu par myContrat comme avant."""
-    from custom_components.apiEnedis.myClientEnedis import myClientEnedis
+    from custom_components.myenedis.myClientEnedis import myClientEnedis
 
     body = {
         "success": True,

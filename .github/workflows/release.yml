@@ -19,7 +19,7 @@ jobs:
       # Only good for yaml and json:
       - uses: pocket-apps/action-update-version@v1
         with:
-          files: custom_components/apiEnedis/manifest.json
+          files: custom_components/myenedis/manifest.json
           version-regexp: \d+\.\d+\.\d+(\.\d+)?
           repo-token: ${{ secrets.GITHUB_TOKEN }}
 
@@ -70,13 +70,13 @@ jobs:
 
       - name: Create zip
         run: |
-          cd custom_components/apiEnedis
-          zip apiEnedis.zip -r ./
+          cd custom_components/myenedis
+          zip myenedis.zip -r ./
       - name: Upload zip to release
         uses: svenstaro/upload-release-action@v1-release
         with:
           repo_token: ${{ secrets.GITHUB_TOKEN }}
-          file: ./custom_components/apiEnedis/apiEnedis.zip
-          asset_name: apiEnedis.zip
+          file: ./custom_components/myenedis/myenedis.zip
+          asset_name: myenedis.zip
           tag: ${{ github.ref }}
           overwrite: true

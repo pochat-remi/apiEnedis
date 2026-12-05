@@ -5,9 +5,9 @@ import ast
 import logging
 from typing import Any
 
-from custom_components.apiEnedis import myClientEnedis
-from custom_components.apiEnedis.const import _consommation, _production
-from custom_components.apiEnedis.sensorEnedis import manageSensorState
+from custom_components.myenedis import myClientEnedis
+from custom_components.myenedis.const import _consommation, _production
+from custom_components.myenedis.sensorEnedis import manageSensorState
 
 LOGGER = logging.getLogger("testEnedis")
 LOGGER.setLevel(

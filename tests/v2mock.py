@@ -11,7 +11,7 @@ import datetime
 import json
 import re
 
-from custom_components.apiEnedis import apiV2
+from custom_components.myenedis import apiV2
 
 V2_URL = re.compile(re.escape(apiV2.BASE_URL) + ".*")
 
