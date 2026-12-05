@@ -13,7 +13,7 @@ except ImportError:
     from const import _consommation, _production, \
         _formatDateYmdHMS  # type: ignore[no-redef]
 
-__nameManageSensorState__ = "manageSensorState"
+__nameManageSensorState__ = "custom_components.myenedis.sensor_state"
 import logging
 
 

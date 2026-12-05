@@ -27,6 +27,7 @@ from homeassistant.helpers.selector import (
 
 from . import apiV2
 from .const import (  # isort:skip
+    CONF_MIGRATED_FROM,
     CONF_PDLS,
     CONF_PDL_SETTINGS,
     CONF_TOKEN,
@@ -244,6 +245,20 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
         else:
             title = f"MyElectricalData ({len(self._selected)} PDL)"
         return self.async_create_entry(title=title, data={}, options=self._options())
+
+    async def async_step_import(self, import_data):
+        """Reprise d'une entrée de l'ancien domaine « myEnedis » (voir __init__)."""
+        old_id = import_data[CONF_MIGRATED_FROM]
+        self._async_abort_entries_match({CONF_MIGRATED_FROM: old_id})
+        options = import_data["options"]
+        used = _pdls_in_other_entries(self.hass, None)
+        if not options.get(CONF_PDLS) or set(options[CONF_PDLS]) <= used:
+            return self.async_abort(reason="already_configured")
+        return self.async_create_entry(
+            title=import_data.get("title") or "MyElectricalData",
+            data={CONF_MIGRATED_FROM: old_id},
+            options=options,
+        )
 
     async def async_step_reauth(self, entry_data):
         """Nouvelle clé API : entrée migrée de l'ancienne passerelle, clé révoquée."""

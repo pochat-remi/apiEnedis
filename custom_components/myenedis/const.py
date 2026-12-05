@@ -9,7 +9,7 @@ LOGGER = logging.getLogger(__name__)
 # version is fetched from manifest
 
 __VERSION__: str
-__name__ = "myEnedis"
+__name__ = "custom_components.myenedis"  # nom des journaux
 VERSION_TIME: float
 MANIFEST: dict[str, str | list[str]]
 
@@ -29,7 +29,9 @@ GITHUB_URL = f"https://github.com/{GITHUB_PRJ}"
 ISSUE_URL = f"{GITHUB_URL}/issues"
 
 # nom du repertoire
-DOMAIN = "myEnedis"
+DOMAIN = "myenedis"
+# Ancien domaine (avec majuscule), refusé par Home Assistant : entrées à migrer
+OLD_DOMAIN = "myEnedis"
 DATA_UPDATED = f"{DOMAIN}_data_updated"
 
 # Base component constants
@@ -44,6 +46,7 @@ CONF_TOKEN = "token"  # v2 : secret client (clé API) MyElectricalData
 CONF_CODE = "code"  # v1 seulement : numéro de PDL
 CONF_PDLS = "pdls"  # v2 : liste des PDL suivis
 CONF_PDL_SETTINGS = "pdl_settings"  # v2 : {pdl: {prix HC/HP, heures creuses}}
+CONF_MIGRATED_FROM = "migrated_from"  # entrée de l'ancien domaine reprise
 # defaut
 CONF_SERVICE_ENEDIS = "enedisGateway"
 
@@ -65,7 +68,7 @@ EVENT_UPDATE_ENEDIS = "update_enedis"
 COORDINATOR_ENEDIS = "coordinator_enedis"
 COORDINATORS_ENEDIS = "coordinators_enedis"  # {pdl: coordinateur}
 
-__nameMyEnedis__ = "myEnedis"
+__nameMyEnedis__ = "custom_components.myenedis"
 _consommation = "consommation"
 _production = "production"
 
