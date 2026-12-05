@@ -2,7 +2,7 @@
   "name": "⚡ myEnedis sensor",
   "content_in_root": false,
   "domains": [],
-  "homeassistant": "2021.09",
+  "homeassistant": "2025.12.0",
   "persistent_directory": "myEnedis",
   "zip_release": true,
   "render_readme": true

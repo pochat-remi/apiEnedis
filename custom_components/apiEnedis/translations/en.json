@@ -1,35 +1,103 @@
 {
-  "title": "MyEnedis",
-  "config": {
-    "step": {
-      "user": {
-        "data": {
-          "serviceEnedis": "serviceEnedis",
-          "token": "Your Token",
-          "code": "Your Code",
-          "hc_cout": "Off-peak hours price (ex: 0.01)",
-          "hp_cout": "Peak hours price (ex: 0.01)",
-          "heuresCreusesON": "Check if you have a peak & off-peak hours based contract",
-          "heures_creuses": "off-peak hours : [['00:00','05:00'], ['22:00', '24:00']]"
+    "title": "MyEnedis",
+    "config": {
+        "step": {
+            "user": {
+                "title": "MyElectricalData account",
+                "description": "myEnedis gets your Linky data through www.v2.myelectricaldata.fr. Create an account there, share your meter(s) from your Enedis customer area, then copy your API key.",
+                "data": {
+                    "token": "API key (client secret)"
+                },
+                "data_description": {
+                    "token": "The client secret of your account, in Settings > API on www.v2.myelectricaldata.fr"
+                }
+            },
+            "pdls": {
+                "title": "Meters to follow",
+                "description": "Each selected meter (PDL) becomes a device with its own sensors.",
+                "data": {
+                    "pdls": "Meters"
+                }
+            },
+            "pdl_settings": {
+                "data": {
+                    "hc_cout": "Off-peak kWh price (€)",
+                    "hp_cout": "Peak kWh price (€)",
+                    "heuresCreusesON": "I have a peak / off-peak contract",
+                    "heures_creuses": "Off-peak hours (optional)"
+                },
+                "data_description": {
+                    "heures_creuses": "Empty: read from your Enedis contract. Otherwise, for example [['00:00','05:00'], ['22:00','24:00']]"
+                },
+                "title": "Meter settings",
+                "description": "Meter {pdl}"
+            },
+            "reauth_confirm": {
+                "title": "New MyElectricalData key",
+                "description": "myEnedis now uses www.v2.myelectricaldata.fr: the old token no longer works. Enter the API key of the account that gives access to: {pdls}. Your sensors and their history are kept.",
+                "data": {
+                    "token": "API key (client secret)"
+                },
+                "data_description": {
+                    "token": "The client secret of your account, in Settings > API on www.v2.myelectricaldata.fr"
+                }
+            }
         },
-        "title": "MyEnedis configuration"
-      }
-    }
-  },
-  "options": {
-    "step": {
-      "init": {
-        "data": {
-          "serviceEnedis": "serviceEnedis",
-          "token": "Your Token",
-          "code": "Your Code",
-          "hc_cout": "Off-peak hours price (ex: 0.01)",
-          "hp_cout": "Peak hours price (ex: 0.01)",
-          "heuresCreusesON": "Check if you have a peak & off-peak hours based contract",
-          "heures_creuses": "off-peak hours : [['00:00','05:00'], ['22:00', '24:00']]"
+        "error": {
+            "invalid_auth": "API key rejected by MyElectricalData",
+            "cannot_connect": "Cannot reach MyElectricalData, try again later",
+            "no_pdl": "No active meter (PDL) on this MyElectricalData account",
+            "no_pdl_selected": "Select at least one meter",
+            "pdl_not_in_account": "This MyElectricalData account does not give access to every meter of this entry",
+            "invalid_price": "Invalid price (example: 0.2068)",
+            "invalid_offpeak": "Invalid format (example: [['00:00','05:00'], ['22:00','24:00']])"
         },
-        "title": "MyEnedis Options"
-      }
+        "abort": {
+            "already_configured": "Every meter of this account is already followed",
+            "reauth_successful": "API key updated"
+        }
+    },
+    "options": {
+        "step": {
+            "init": {
+                "title": "MyElectricalData account",
+                "description": "Leave the key empty to keep the current one.",
+                "data": {
+                    "token": "New API key (optional)"
+                },
+                "data_description": {
+                    "token": "The client secret of your account, in Settings > API on www.v2.myelectricaldata.fr"
+                }
+            },
+            "pdls": {
+                "title": "Meters to follow",
+                "description": "Sensors of an unselected meter are removed.",
+                "data": {
+                    "pdls": "Meters"
+                }
+            },
+            "pdl_settings": {
+                "data": {
+                    "hc_cout": "Off-peak kWh price (€)",
+                    "hp_cout": "Peak kWh price (€)",
+                    "heuresCreusesON": "I have a peak / off-peak contract",
+                    "heures_creuses": "Off-peak hours (optional)"
+                },
+                "data_description": {
+                    "heures_creuses": "Empty: read from your Enedis contract. Otherwise, for example [['00:00','05:00'], ['22:00','24:00']]"
+                },
+                "title": "Meter settings",
+                "description": "Meter {pdl}"
+            }
+        },
+        "error": {
+            "invalid_auth": "API key rejected by MyElectricalData",
+            "cannot_connect": "Cannot reach MyElectricalData, try again later",
+            "no_pdl": "No active meter (PDL) on this MyElectricalData account",
+            "no_pdl_selected": "Select at least one meter",
+            "pdl_not_in_account": "This MyElectricalData account does not give access to every meter of this entry",
+            "invalid_price": "Invalid price (example: 0.2068)",
+            "invalid_offpeak": "Invalid format (example: [['00:00','05:00'], ['22:00','24:00']])"
+        }
     }
-  }
 }
