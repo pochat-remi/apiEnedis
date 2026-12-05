@@ -10,6 +10,7 @@ try:
     from .const import (  # isort:skip
         __nameMyEnedis__,
         _formatDateYmd,
+        _ENEDIS_Direct,
         _ENEDIS_MyElectricData,
     )
     from . import messages
@@ -19,6 +20,8 @@ except ImportError:
     from const import (  # type: ignore[no-redef]
         __nameMyEnedis__,
         _formatDateYmd,
+        _ENEDIS_Direct,
+        _ENEDIS_MyElectricData,
     )
 
 from . import apiconst as API
@@ -46,7 +49,8 @@ class myClientEnedis:
         heuresPleinesCost: float = 0,
         version: str = "0.0.0",
         heuresCreusesON: bool = True,
-        serviceEnedis: str = _ENEDIS_MyElectricData
+        serviceEnedis: str = _ENEDIS_MyElectricData,
+        clientId: str = "",
     ):
         self._myCalli = myCall()
         self._token: str = token
@@ -74,7 +78,7 @@ class myClientEnedis:
             minutes=random.randrange(360)
         )
 
-        self._myCalli.setParam(PDL_ID, token, version, serviceEnedis)
+        self._myCalli.setParam(PDL_ID, token, version, serviceEnedis, clientId)
         self.contract = myContrat(
             self._myCalli,
             self._token,
@@ -161,6 +165,11 @@ class myClientEnedis:
 
     def getServiceEnedis(self):
         return self._serviceEnedis
+
+    @property
+    def hasRte(self) -> bool:
+        """Tempo et EcoWatt (données RTE) : seulement via MyElectricalData."""
+        return self._serviceEnedis != _ENEDIS_Direct
 
     def readDataJson(self):
         import glob
@@ -274,8 +283,9 @@ class myClientEnedis:
             try:
                 if self.getCallPossible():
                     self.updateContract()
-                if not self.contract.isLoaded:
-                    self.contract.updateHCHP()
+                # Plages heures creuses : celles des réglages du PDL, sinon
+                # celles du contrat (une fois chargé), aucune sans contrat HP/HC
+                self.contract.updateHCHP()
                 log.debug(f"contract ?(end) {self.contract.get_PDL_ID()}")
             except Exception as inst:
                 log.error(f"myEnedis err {inst}")
@@ -1227,8 +1237,9 @@ class myClientEnedis:
                     try:
                         self.callConsommation()
                         self.callProduction()
-                        self.callEcoWatt()
-                        self.callTempo()
+                        if self.hasRte:
+                            self.callEcoWatt()
+                            self.callTempo()
                         if self._forceCallJson:
                             self._forceCallJson = False
                             self.setDataJsonDefault({})

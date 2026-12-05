@@ -1,9 +1,15 @@
 """Écrans de configuration de myEnedis.
 
-Une entrée de configuration = un compte MyElectricalData (sa clé API, le
-« secret client » du compte www.v2.myelectricaldata.fr) et les PDL suivis de
-ce compte. Chaque PDL a ses propres réglages (prix HC/HP, heures creuses).
-Pour un autre compte MyElectricalData, on ajoute l'intégration une seconde fois.
+Une entrée de configuration = une source de données et les PDL qu'elle suit :
+
+- un compte MyElectricalData (sa clé API, le « secret client » du compte
+  www.v2.myelectricaldata.fr) ;
+- ou une application de l'espace client entreprise Enedis (identifiant et
+  secret), pour les compteurs du titulaire que MyElectricalData ne suit pas
+  (compteurs professionnels).
+
+Chaque PDL a ses propres réglages (prix HC/HP, heures creuses). Pour un autre
+compte ou une autre application, on ajoute l'intégration une seconde fois.
 """
 from __future__ import annotations
 
@@ -25,10 +31,15 @@ from homeassistant.helpers.selector import (
     TextSelectorType,
 )
 
-from . import apiV2
+from . import apiDirect, apiV2
 from .migration import old_domain_pdls, old_version_installed
 from .const import (  # isort:skip
+    CONF_CLIENT_ID,
+    CONF_CLIENT_SECRET,
     CONF_MIGRATED_FROM,
+    CONF_SOURCE,
+    SOURCE_ENEDIS,
+    SOURCE_MED,
     CONF_PDLS,
     CONF_PDL_SETTINGS,
     CONF_TOKEN,
@@ -65,6 +76,36 @@ async def _fetch_pdls(hass, token: str) -> tuple[list[dict[str, Any]], str | Non
     if not pdls:
         return [], "no_pdl"
     return pdls, None
+
+
+async def _fetch_enedis_pdls(
+    hass, client_id: str, secret: str
+) -> tuple[list[dict[str, Any]], str | None]:
+    """PRM de l'application Enedis, et clé d'erreur si l'appel échoue."""
+    try:
+        pdls = await hass.async_add_executor_job(
+            apiDirect.list_pdls, client_id, secret, __VERSION__
+        )
+    except apiDirect.NotSubscribedError:
+        return [], "not_subscribed"
+    except PermissionError:
+        return [], "invalid_auth_enedis"
+    except ConnectionError as exc:
+        _LOGGER.warning("Enedis injoignable : %s", exc)
+        return [], "cannot_connect_enedis"
+    if not pdls:
+        return [], "no_pdl_enedis"
+    return pdls, None
+
+
+def _enedis_schema(client_id: str = "", secret_required: bool = True) -> vol.Schema:
+    secret = vol.Required if secret_required else vol.Optional
+    return vol.Schema(
+        {
+            vol.Required(CONF_CLIENT_ID, default=client_id): cv.string,
+            secret(CONF_CLIENT_SECRET): _SECRET_SELECTOR,
+        }
+    )
 
 
 def _pdls_in_other_entries(hass, current_entry_id: str | None) -> set[str]:
@@ -141,6 +182,8 @@ class _PdlSettingsMixin:
     """Étapes communes : choix des PDL puis réglages de chaque PDL."""
 
     _token: str
+    _source: str
+    _client_id: str
     _pdls: list[dict[str, Any]]
     _selected: list[str]
     _settings: dict[str, dict[str, Any]]
@@ -174,8 +217,16 @@ class _PdlSettingsMixin:
         )
 
     def _options(self) -> dict[str, Any]:
+        if self._source == SOURCE_ENEDIS:
+            credentials = {
+                CONF_SOURCE: SOURCE_ENEDIS,
+                CONF_CLIENT_ID: self._client_id,
+                CONF_CLIENT_SECRET: self._token,
+            }
+        else:
+            credentials = {CONF_TOKEN: self._token}
         return {
-            CONF_TOKEN: self._token,
+            **credentials,
             CONF_PDLS: list(self._selected),
             CONF_PDL_SETTINGS: {
                 pdl: self._settings.get(pdl, dict(DEFAULT_SETTINGS))
@@ -187,12 +238,14 @@ class _PdlSettingsMixin:
 class myEnedisFlowHandler(  # type: ignore[call-arg]
     _PdlSettingsMixin, config_entries.ConfigFlow, domain=DOMAIN
 ):
-    """Ajout d'un compte MyElectricalData."""
+    """Ajout d'un compte MyElectricalData ou d'une application Enedis."""
 
     VERSION = CONFIG_VERSION
 
     def __init__(self):
         self._token = ""
+        self._source = SOURCE_MED
+        self._client_id = ""
         self._pdls = []
         self._selected = []
         self._settings = {}
@@ -212,7 +265,36 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
             if await old_version_installed(self.hass):
                 return self.async_abort(reason="old_version_installed")
             return await self.async_step_takeover(user_input)
-        return await self._token_step("user", user_input)
+        return self.async_show_menu(
+            step_id="user", menu_options=[SOURCE_MED, SOURCE_ENEDIS]
+        )
+
+    async def async_step_myelectricaldata(self, user_input=None):
+        """Compte MyElectricalData : sa clé API."""
+        return await self._token_step(SOURCE_MED, user_input)
+
+    async def async_step_enedis(self, user_input=None):
+        """Application de l'espace client entreprise Enedis."""
+        errors: dict[str, str] = {}
+        client_id = ""
+        if user_input is not None:
+            client_id = user_input[CONF_CLIENT_ID].strip()
+            secret = user_input[CONF_CLIENT_SECRET].strip()
+            pdls, error = await _fetch_enedis_pdls(self.hass, client_id, secret)
+            if error is None:
+                used = _pdls_in_other_entries(self.hass, None)
+                pdls = [p for p in pdls if p["usage_point_id"] not in used]
+                if not pdls:
+                    return self.async_abort(reason="already_configured")
+                self._source = SOURCE_ENEDIS
+                self._client_id, self._token, self._pdls = client_id, secret, pdls
+                return await self.async_step_pdls()
+            errors["base"] = error
+        return self.async_show_form(
+            step_id=SOURCE_ENEDIS,
+            data_schema=_enedis_schema(client_id),
+            errors=errors,
+        )
 
     async def async_step_takeover(self, user_input=None):
         """Comme « user », en reprenant les PDL et réglages de l'ancienne version."""
@@ -265,6 +347,8 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
         names = self._names()
         if len(self._selected) == 1:
             title = names[self._selected[0]]
+        elif self._source == SOURCE_ENEDIS:
+            title = f"Enedis ({len(self._selected)} PDL)"
         else:
             title = f"MyElectricalData ({len(self._selected)} PDL)"
         # Entrées de l'ancienne version dont un PDL est repris : leurs capteurs
@@ -277,7 +361,42 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
 
     async def async_step_reauth(self, entry_data):
         """Nouvelle clé API : entrée migrée de l'ancienne passerelle, clé révoquée."""
+        # entry_data = entry.data ; la source est dans les options
+        if self._get_reauth_entry().options.get(CONF_SOURCE) == SOURCE_ENEDIS:
+            return await self.async_step_reauth_enedis()
         return await self.async_step_reauth_confirm()
+
+    async def async_step_reauth_enedis(self, user_input=None):
+        """Application Enedis : nouveau secret (ou nouvelle application)."""
+        errors: dict[str, str] = {}
+        entry = self._get_reauth_entry()
+        client_id = entry.options.get(CONF_CLIENT_ID, "")
+        if user_input is not None:
+            client_id = user_input[CONF_CLIENT_ID].strip()
+            secret = user_input[CONF_CLIENT_SECRET].strip()
+            pdls, error = await _fetch_enedis_pdls(self.hass, client_id, secret)
+            if error is None:
+                available = {p["usage_point_id"] for p in pdls}
+                if all(pdl in available for pdl in entry.options.get(CONF_PDLS, [])):
+                    return self.async_update_reload_and_abort(
+                        entry,
+                        options={
+                            **entry.options,
+                            CONF_CLIENT_ID: client_id,
+                            CONF_CLIENT_SECRET: secret,
+                        },
+                    )
+                errors["base"] = "pdl_not_in_application"
+            else:
+                errors["base"] = error
+        return self.async_show_form(
+            step_id="reauth_enedis",
+            data_schema=_enedis_schema(client_id),
+            errors=errors,
+            description_placeholders={
+                "pdls": ", ".join(entry.options.get(CONF_PDLS, []))
+            },
+        )
 
     async def async_step_reauth_confirm(self, user_input=None):
         errors: dict[str, str] = {}
@@ -316,14 +435,18 @@ class myEnedisOptionsFlowHandler(_PdlSettingsMixin, config_entries.OptionsFlow):
         # Depuis HA 2025.12, self.config_entry est fourni par Home Assistant
         # et ne peut plus être affecté ici.
         self._token = ""
+        self._source = SOURCE_MED
+        self._client_id = ""
         self._pdls = []
         self._selected = []
         self._settings = {}
         self._pending = []
 
     async def async_step_init(self, user_input=None):
-        errors: dict[str, str] = {}
         options = self.config_entry.options
+        if options.get(CONF_SOURCE) == SOURCE_ENEDIS:
+            return await self.async_step_init_enedis(user_input)
+        errors: dict[str, str] = {}
         if user_input is not None:
             # Champ vide : on garde la clé actuelle
             token = (user_input.get(CONF_TOKEN) or "").strip() or options.get(
@@ -340,6 +463,31 @@ class myEnedisOptionsFlowHandler(_PdlSettingsMixin, config_entries.OptionsFlow):
         return self.async_show_form(
             step_id="init",
             data_schema=vol.Schema({vol.Optional(CONF_TOKEN): _SECRET_SELECTOR}),
+            errors=errors,
+        )
+
+    async def async_step_init_enedis(self, user_input=None):
+        """Application Enedis : secret vide = secret actuel."""
+        errors: dict[str, str] = {}
+        options = self.config_entry.options
+        client_id = options.get(CONF_CLIENT_ID, "")
+        if user_input is not None:
+            client_id = user_input[CONF_CLIENT_ID].strip()
+            secret = (user_input.get(CONF_CLIENT_SECRET) or "").strip() or options.get(
+                CONF_CLIENT_SECRET, ""
+            )
+            pdls, error = await _fetch_enedis_pdls(self.hass, client_id, secret)
+            if error is None:
+                used = _pdls_in_other_entries(self.hass, self.config_entry.entry_id)
+                self._source = SOURCE_ENEDIS
+                self._client_id, self._token = client_id, secret
+                self._pdls = [p for p in pdls if p["usage_point_id"] not in used]
+                self._settings = dict(options.get(CONF_PDL_SETTINGS, {}))
+                return await self.async_step_pdls()
+            errors["base"] = error
+        return self.async_show_form(
+            step_id="init_enedis",
+            data_schema=_enedis_schema(client_id, secret_required=False),
             errors=errors,
         )
 

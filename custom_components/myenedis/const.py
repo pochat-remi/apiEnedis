@@ -47,6 +47,13 @@ CONF_CODE = "code"  # v1 seulement : numéro de PDL
 CONF_PDLS = "pdls"  # v2 : liste des PDL suivis
 CONF_PDL_SETTINGS = "pdl_settings"  # v2 : {pdl: {prix HC/HP, heures creuses}}
 CONF_MIGRATED_FROM = "migrated_from"  # entrée de l'ancien domaine reprise
+# Source des données d'une entrée : MyElectricalData (défaut) ou accès direct
+# aux API Enedis avec une application de l'espace client entreprise
+CONF_SOURCE = "source"
+SOURCE_MED = "myelectricaldata"
+SOURCE_ENEDIS = "enedis"
+CONF_CLIENT_ID = "client_id"  # accès direct : identifiant de l'application
+CONF_CLIENT_SECRET = "client_secret"  # accès direct : secret de l'application
 # defaut
 CONF_SERVICE_ENEDIS = "enedisGateway"
 
@@ -74,6 +81,7 @@ _production = "production"
 
 _ENEDIS_MyElectricData = "myElectricalData"
 _ENEDIS_EnedisGateway = "enedisGateway"
+_ENEDIS_Direct = "enedisDirect"
 
 PLATFORMS = ["sensor"]
 

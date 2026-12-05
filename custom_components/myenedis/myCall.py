@@ -3,11 +3,13 @@ from __future__ import annotations
 try:
     from .const import (  # isort:skip
         __nameMyEnedis__,
+        _ENEDIS_Direct,
     )
 
 except ImportError:
     from const import (  # type: ignore[no-redef]
         __nameMyEnedis__,
+        _ENEDIS_Direct,
     )
 
 import datetime
@@ -16,7 +18,7 @@ import re
 import sys
 
 from . import apiconst as API
-from . import apiV2
+from . import apiDirect, apiV2
 
 _LOGGER = logging.getLogger(__nameMyEnedis__)
 
@@ -39,12 +41,6 @@ MAX_CALLS = 50
 MAX_PREVIOUS_TIMEOUT = 3600
 
 
-# Enregistre chaque réponse de l'API dans myEnedis/test_data/ (génération de
-# données de test). Désactivé par défaut : ces fichiers contiennent des données
-# de consommation personnelles.
-SAVE_API_RETURNS = False
-
-
 class myCall:
     # Compteurs d'appels du jour, par PDL : {pdl: nombre}
     _MyCallsByPdl: dict[str, int] = {}
@@ -58,6 +54,7 @@ class myCall:
         self._token = ""
         self._version = ""
         self._serviceEnedis = None
+        self._clientId = ""
 
     @staticmethod
     def sanitizeCounter(pdl: str = "") -> int:
@@ -77,9 +74,13 @@ class myCall:
         myCall._MyCallsByPdl[pdl] = myCall._MyCallsByPdl.get(pdl, 0) + 1
         return myCall._MyCallsByPdl[pdl]
 
-    def setParam(self, PDL_ID: str, token: str, version: str, serviceEnedis: str):
+    def setParam(self, PDL_ID: str, token: str, version: str, serviceEnedis: str,
+                 clientId: str = ""):
+        """``token`` : clé MyElectricalData, ou secret de l'application Enedis
+        en accès direct (``clientId`` : identifiant de l'application)."""
         self._PDL_ID, self._token, self._version, self._serviceEnedis = \
             PDL_ID, token, version, serviceEnedis
+        self._clientId = clientId
 
     def getDefaultHeader(self) -> dict[str, str]:
         return apiV2.default_headers(self._token, self._version)
@@ -123,21 +124,23 @@ class myCall:
 
         myCall._lastTimeout = timestamp
 
-    def saveApiReturn(self, idx: int, data: str):
-        """Save return from API to index file to produce test data"""
-        import os
-
-        fname = os.path.dirname(__file__) + f"/myEnedis/test_data/data_{idx}.txt"
-        os.makedirs(os.path.dirname(fname), exist_ok=True)
-        with open(fname, "w") as f:
-            f.write(data)
+    def _fetch(self, kind: str, data: dict, headers) -> dict:
+        """Un appel à la source de données du PDL, réponse au format hérité."""
+        if self._serviceEnedis == _ENEDIS_Direct:
+            return apiDirect.fetch(
+                kind, data, self._PDL_ID, self._clientId, self._token,
+                self._version, timeout=60,
+            )
+        return apiV2.fetch(kind, data, self._PDL_ID, headers, timeout=60)
 
     def post_and_get_json(self, serviceEnedis=None, params=None,
                           data=None, headers=None):
-        """Appelle l'API MyElectricalData v2 et rend la réponse au format hérité.
+        """Appelle MyElectricalData v2 (ou Enedis en accès direct) et rend la
+        réponse au format hérité.
 
         ``data`` est le « payload » historique ({"type", "usage_point_id",
-        "start", "end"}) : apiV2 en déduit l'adresse et convertit la réponse.
+        "start", "end"}) : apiV2 / apiDirect en déduisent l'adresse et
+        convertissent la réponse.
         """
         import random
         import time
@@ -148,8 +151,8 @@ class myCall:
         dataAnswer = None
         minDelay: float = INITIAL_CALL_DELAY
         kind = data["type"]
-        url, query = apiV2.build_request(data)
         logPrefix = "====== Appel http "
+        hasError = True
         while maxTriesToGo > 0:
             maxTriesToGo -= 1
             hasError = True  # Suppose error, will be set to False if no exception
@@ -175,12 +178,7 @@ class myCall:
             logPrefix = f"====== Appel http #{counter} ({kind}) "
             _LOGGER.info(f"{logPrefix}=====")
             try:
-                response = requests.get(
-                    url,
-                    params=query,
-                    headers=headers,
-                    timeout=60,
-                )
+                dataAnswer = self._fetch(kind, data, headers)
             except requests.exceptions.Timeout:
                 myCall.handleTimeout()
                 _LOGGER.error(f"{logPrefix}timeout")
@@ -193,30 +191,12 @@ class myCall:
                 self.setLastAnswer(dataAnswer)
                 break
 
-            # Write API result to file (test generation, debug only:
-            # the files contain personal consumption data)
-            if SAVE_API_RETURNS:
-                self.saveApiReturn(counter, response.text)
-
-            try:
-                body = response.json()
-            except ValueError:
-                body = response.text
-
-            if response.status_code >= 400:
-                dataAnswer = apiV2.http_error_answer(response.status_code, body)
-                _LOGGER.error(
-                    f"{logPrefix}HTTP {response.status_code} : "
-                    f"{dataAnswer[API.ERROR_CODE]} - {dataAnswer[API.DESCRIPTION]}"
+            hasError = API.ERROR_CODE in dataAnswer
+            if hasError:
+                _LOGGER.warning(
+                    f"{logPrefix}{dataAnswer[API.ERROR_CODE]} - "
+                    f"{dataAnswer[API.DESCRIPTION]}"
                 )
-            else:
-                dataAnswer = apiV2.convert_answer(kind, body, self._PDL_ID)
-                hasError = API.ERROR_CODE in dataAnswer
-                if hasError:
-                    _LOGGER.warning(
-                        f"{logPrefix}{dataAnswer[API.ERROR_CODE]} - "
-                        f"{dataAnswer[API.DESCRIPTION]}"
-                    )
             self.setLastAnswer(dataAnswer)
             break
 

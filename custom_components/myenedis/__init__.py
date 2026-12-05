@@ -1,7 +1,9 @@
 """myEnedis : données Linky via MyElectricalData (domaine « myenedis »).
 
-Une entrée de configuration = un compte MyElectricalData v2 et ses PDL suivis.
-Chaque PDL a son propre coordinateur et son propre client (myClientEnedis).
+Une entrée de configuration = un compte MyElectricalData v2 et ses PDL suivis,
+ou une application de l'espace client entreprise Enedis (accès direct) et ses
+PRM suivis. Chaque PDL a son propre coordinateur et son propre client
+(myClientEnedis).
 """
 from __future__ import annotations
 
@@ -24,7 +26,12 @@ from . import myClientEnedis
 from .migration import v1_to_v2_options
 
 from .const import (  # isort:skip
+    CONF_CLIENT_ID,
+    CONF_CLIENT_SECRET,
     CONF_MIGRATED_FROM,
+    CONF_SOURCE,
+    SOURCE_ENEDIS,
+    _ENEDIS_Direct,
     CONF_PDLS,
     CONF_PDL_SETTINGS,
     CONF_TOKEN,
@@ -113,12 +120,22 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
 
     await _adopt_old_entries(hass, entry)
 
-    token = entry.options.get(CONF_TOKEN, "")
-    if not token:
-        raise ConfigEntryAuthFailed(
-            "Clé API MyElectricalData v2 manquante : saisissez le secret client"
-            " de votre compte www.v2.myelectricaldata.fr"
-        )
+    direct = entry.options.get(CONF_SOURCE) == SOURCE_ENEDIS
+    if direct:
+        token = entry.options.get(CONF_CLIENT_SECRET, "")
+        client_id = entry.options.get(CONF_CLIENT_ID, "")
+        if not token or not client_id:
+            raise ConfigEntryAuthFailed(
+                "Identifiant ou secret de l'application Enedis manquant"
+            )
+    else:
+        client_id = ""
+        token = entry.options.get(CONF_TOKEN, "")
+        if not token:
+            raise ConfigEntryAuthFailed(
+                "Clé API MyElectricalData v2 manquante : saisissez le secret client"
+                " de votre compte www.v2.myelectricaldata.fr"
+            )
 
     _remove_unfollowed_devices(hass, entry)
 
@@ -126,7 +143,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
     all_settings = entry.options.get(CONF_PDL_SETTINGS, {})
     for pdl in entry.options.get(CONF_PDLS, []):
         coordinator = sensorEnedisCoordinator(
-            hass, entry, pdl, token, all_settings.get(pdl, {})
+            hass, entry, pdl, token, all_settings.get(pdl, {}),
+            client_id=client_id,
         )
         await hass.async_add_executor_job(coordinator.update_OptionsMyEnedis)
         coordinators[pdl] = coordinator
@@ -220,12 +238,15 @@ def _clear_archive(pdl: str) -> None:
 class sensorEnedisCoordinator(DataUpdateCoordinator):
     """Coordinateur d'un PDL."""
 
-    def __init__(self, hass, entry, pdl: str, token: str, settings: dict):
-        """Initialize the data object."""
+    def __init__(self, hass, entry, pdl: str, token: str, settings: dict,
+                 client_id: str = ""):
+        """``token`` : clé MyElectricalData ; en accès direct, secret de
+        l'application Enedis dont ``client_id`` est l'identifiant."""
         self.hass = hass
         self.entry = entry
         self._PDL_ID: str = pdl
         self._token = token
+        self._client_id = client_id
         self._settings = settings
         self.clientEnedis: myClientEnedis.myClientEnedis
         super().__init__(
@@ -240,6 +261,11 @@ class sensorEnedisCoordinator(DataUpdateCoordinator):
     @property
     def pdl(self) -> str:
         return self._PDL_ID
+
+    @property
+    def direct(self) -> bool:
+        """Accès direct Enedis (sinon MyElectricalData)."""
+        return bool(self._client_id)
 
     def update_data(self) -> bool:
         """Get the latest data from myEnedis."""
@@ -278,7 +304,8 @@ class sensorEnedisCoordinator(DataUpdateCoordinator):
             heuresPleinesCost=hpcost,
             version=__VERSION__,
             heuresCreusesON=heurescreusesON,
-            serviceEnedis=_ENEDIS_MyElectricData,
+            serviceEnedis=_ENEDIS_Direct if self.direct else _ENEDIS_MyElectricData,
+            clientId=self._client_id,
         )
         self.clientEnedis.setPathArchive(path)
         dataJson = self.clientEnedis.readDataJson()
