@@ -1,8 +1,8 @@
 {
   "domain": "myEnedis",
   "name": "myEnedis sensor",
-  "documentation": "https://github.com/saniho/apiEnedis/",
-  "issue_tracker": "https://github.com/saniho/apiEnedis/issues",
+  "documentation": "https://github.com/pochat-remi/apiEnedis/",
+  "issue_tracker": "https://github.com/pochat-remi/apiEnedis/issues",
   "iot_class": "cloud_polling",
   "config_flow": true,
   "version": "2.6.2",
@@ -11,6 +11,6 @@
   ],
   "dependencies": [],
   "codeowners": [
-    "@saniho"
+    "@pochat-remi"
   ]
 }

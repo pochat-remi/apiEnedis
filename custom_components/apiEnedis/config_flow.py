@@ -29,8 +29,6 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
     config_entries.ConfigFlow, domain=DOMAIN
 ):
 
-    CONNECTION_CLASS = config_entries.CONN_CLASS_LOCAL_POLL
-
     def __init__(self):
         self._errors = {}
         self._data = {}
@@ -40,7 +38,7 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
     @callback
     def async_get_options_flow(config_entry):
         """Get the options flow for this handler."""
-        return myEnedisOptionsFlowHandler(config_entry)
+        return myEnedisOptionsFlowHandler()
 
     @callback
     def _show_setup_form(self, user_input=None, errors=None):
@@ -126,10 +124,10 @@ class myEnedisFlowHandler(  # type: ignore[call-arg]
 class myEnedisOptionsFlowHandler(config_entries.OptionsFlow):
     """Handle a option flow."""
 
-    def __init__(self, config_entry):
-        self.config_entry = config_entry
+    def __init__(self):
+        # Depuis HA 2025.12, self.config_entry est fourni par Home Assistant
+        # et ne peut plus être affecté ici.
         self._data = {}
-        self._data["unique_id"] = config_entry.options.get("unique_id")
 
     async def async_step_init(self, user_input=None):
         """Handle options flow."""

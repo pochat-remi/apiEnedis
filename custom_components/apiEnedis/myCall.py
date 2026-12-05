@@ -39,6 +39,12 @@ MAX_CALLS = 50
 MAX_PREVIOUS_TIMEOUT = 3600
 
 
+# Enregistre chaque réponse de l'API dans myEnedis/test_data/ (génération de
+# données de test). Désactivé par défaut : ces fichiers contiennent des données
+# de consommation personnelles.
+SAVE_API_RETURNS = False
+
+
 class myCall:
     _MyCallsSinceRestart = 0
     _MyCallsUpdateDay = ""
@@ -236,13 +242,14 @@ class myCall:
                         data=json.dumps(data),
                         headers=headers,
                         timeout=30,)
-                # Write API result to file (test generation, debug)
-                self.saveApiReturn(counter, response.text)
+                # Write API result to file (test generation, debug only:
+                # the files contain personal consumption data)
+                if SAVE_API_RETURNS:
+                    self.saveApiReturn(counter, response.text)
 
                 response.raise_for_status()
                 dataAnswer = response.json()
                 self.setLastAnswer(dataAnswer)
-                _LOGGER.info(f"{logPrefix}headers : {headers} =====")
                 _LOGGER.info(f"{logPrefix}data : {data} =====")
                 _LOGGER.info(f"{logPrefix}reponse : {dataAnswer} =====")
                 maxTriesToGo = 0  # Done
@@ -264,7 +271,6 @@ class myCall:
                     "__token_refresh_401" not in response.text
                 ):
                     _LOGGER.error("*" * 60)
-                    _LOGGER.error(f"header : {headers} ")
                     _LOGGER.error(f"params : {params} ")
                     _LOGGER.error(f"data : {json.dumps(data)} ")
                     _LOGGER.error(f"Error JSON : {response.text} ")

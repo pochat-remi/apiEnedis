@@ -24,7 +24,7 @@ except ImportError:
             pass
 
 
-GITHUB_PRJ = "saniho/apiEnedis"
+GITHUB_PRJ = "pochat-remi/apiEnedis"
 GITHUB_URL = f"https://github.com/{GITHUB_PRJ}"
 ISSUE_URL = f"{GITHUB_URL}/issues"
 
