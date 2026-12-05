@@ -54,6 +54,7 @@ SOURCE_MED = "myelectricaldata"
 SOURCE_ENEDIS = "enedis"
 CONF_CLIENT_ID = "client_id"  # accès direct : identifiant de l'application
 CONF_CLIENT_SECRET = "client_secret"  # accès direct : secret de l'application
+CONF_MANUAL_PDLS = "manual_pdls"  # accès direct : PRM saisis à la main
 # defaut
 CONF_SERVICE_ENEDIS = "enedisGateway"
 

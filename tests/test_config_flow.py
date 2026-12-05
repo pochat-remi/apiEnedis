@@ -14,6 +14,7 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 from custom_components.myenedis.const import (
     CONF_CLIENT_ID,
     CONF_CLIENT_SECRET,
+    CONF_MANUAL_PDLS,
     CONF_MIGRATED_FROM,
     CONF_SOURCE,
     CONF_PDL_SETTINGS,
@@ -37,6 +38,7 @@ PDLS = [
 ]
 LIST_PDLS = "custom_components.myenedis.apiV2.list_pdls"
 LIST_PRMS = "custom_components.myenedis.apiDirect.list_pdls"
+CHECK_PRM = "custom_components.myenedis.apiDirect.check_pdl"
 PRM_BASE = "30000000000001"
 PRM_HPHC = "30000000000002"
 PRMS = [
@@ -411,12 +413,6 @@ async def test_enedis_direct_flow(hass, no_update):
             result["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
         )
     assert result["errors"] == {"base": "cannot_connect_enedis"}
-    with patch(LIST_PRMS, return_value=[]):
-        result = await hass.config_entries.flow.async_configure(
-            result["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
-        )
-    assert result["errors"] == {"base": "no_pdl_enedis"}
-
     with patch(LIST_PRMS, return_value=PRMS) as list_prms:
         result = await hass.config_entries.flow.async_configure(
             result["flow_id"],
@@ -522,3 +518,90 @@ async def test_enedis_direct_options_and_reauth(hass, no_update):
     assert entry.options[CONF_CLIENT_SECRET] == "s"
     assert entry.options[CONF_PDLS] == [PRM_BASE, PRM_HPHC]
     assert CONF_TOKEN not in entry.options
+
+
+async def test_enedis_direct_manual_prms(hass, no_update):
+    """Aucun PRM listé par Enedis : saisie manuelle, vérifiée PRM par PRM."""
+    MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        options={CONF_TOKEN: "a", CONF_PDLS: [PDL_A], CONF_PDL_SETTINGS: {}},
+    ).add_to_hass(hass)
+    result = await _start(hass, "enedis")
+    with patch(LIST_PRMS, return_value=[]):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+    assert result["step_id"] == "enedis_manual"
+
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_MANUAL_PDLS: "3000000000000"}
+    )
+    assert result["errors"] == {CONF_MANUAL_PDLS: "invalid_prm"}
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_MANUAL_PDLS: PDL_A}
+    )
+    assert result["errors"] == {CONF_MANUAL_PDLS: "prm_already_followed"}
+    assert result["description_placeholders"] == {"prm": PDL_A}
+
+    def refuse_second(client_id, secret, version, prm):
+        if prm == PRM_HPHC:
+            raise PermissionError(prm)
+
+    with patch(CHECK_PRM, side_effect=refuse_second):
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_MANUAL_PDLS: f"{PRM_BASE}, {PRM_HPHC}"}
+        )
+    assert result["errors"] == {"base": "prm_refused"}
+    assert result["description_placeholders"] == {"prm": PRM_HPHC}
+
+    with patch(CHECK_PRM, return_value=None) as check:
+        result = await hass.config_entries.flow.async_configure(
+            result["flow_id"], {CONF_MANUAL_PDLS: f"{PRM_BASE} ; {PRM_HPHC}"}
+        )
+    assert [c.args[3] for c in check.call_args_list] == [PRM_BASE, PRM_HPHC]
+    assert check.call_args_list[0].args[:2] == ("app", "s")
+    assert result["step_id"] == "pdls"
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], {CONF_PDLS: [PRM_BASE, PRM_HPHC]}
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _settings(on=False)
+    )
+    result = await hass.config_entries.flow.async_configure(
+        result["flow_id"], _settings()
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert result["result"].options[CONF_PDLS] == [PRM_BASE, PRM_HPHC]
+    assert result["result"].options[CONF_CLIENT_SECRET] == "s"
+
+
+async def test_enedis_direct_reauth_without_perimeter(hass, no_update):
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        options={
+            CONF_SOURCE: SOURCE_ENEDIS,
+            CONF_CLIENT_ID: "app",
+            CONF_CLIENT_SECRET: "",
+            CONF_PDLS: [PRM_HPHC],
+            CONF_PDL_SETTINGS: {PRM_HPHC: _settings()},
+        },
+    )
+    entry.add_to_hass(hass)
+    await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    flow_id = hass.config_entries.flow.async_progress()[0]["flow_id"]
+    with patch(LIST_PRMS, return_value=[]), patch(CHECK_PRM, side_effect=LookupError):
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+    assert result["errors"] == {"base": "prm_unknown"}
+    with patch(LIST_PRMS, return_value=[]), patch(CHECK_PRM, return_value=None):
+        result = await hass.config_entries.flow.async_configure(
+            flow_id, {CONF_CLIENT_ID: "app", CONF_CLIENT_SECRET: "s"}
+        )
+        await hass.async_block_till_done()
+    assert result["reason"] == "reauth_successful"
+    assert entry.state is ConfigEntryState.LOADED

@@ -310,3 +310,63 @@ def test_full_update_without_tempo_ecowatt(requests_mock, monkeypatch, tmpdir):
     assert all(
         r.url.startswith(apiDirect.BASE_URL) for r in requests_mock.request_history
     )
+
+
+def test_list_pdls_other_layout(requests_mock):
+    """PRM ailleurs que dans query_parameters : retrouvés quand même."""
+    _token(requests_mock)
+    requests_mock.post(apiDirect.PERIMETER_URL, json={
+        "usage_points": [{"usage_point_id": PRM}, {"usage_point_id": 30000000000002}],
+        "total": 2,
+    })
+    pdls = apiDirect.list_pdls(CLIENT_ID, SECRET, VERSION)
+    assert [p["usage_point_id"] for p in pdls] == [PRM, "30000000000002"]
+
+
+def test_list_pdls_empty_retries_with_segments(requests_mock, caplog):
+    _token(requests_mock)
+    perimeter = requests_mock.post(apiDirect.PERIMETER_URL, [
+        {"json": {"query_parameters": {"page_total_count": 0,
+                                       "usage_point_id": []}}},
+        {"json": {"query_parameters": {"page_total_count": 1,
+                                       "usage_point_id": [PRM]}}},
+    ])
+    pdls = apiDirect.list_pdls(CLIENT_ID, SECRET, VERSION)
+    assert [p["usage_point_id"] for p in pdls] == [PRM]
+    assert perimeter.request_history[1].json()["segment"][-1] == "P4"
+    # La réponse vide est décrite dans le journal, sans le jeton
+    assert "query_parameters: {page_total_count: int" in caplog.text
+    assert "jeton" not in caplog.text
+
+
+def test_list_pdls_empty_is_not_an_error(requests_mock):
+    _token(requests_mock)
+    requests_mock.post(apiDirect.PERIMETER_URL, [
+        {"json": {"query_parameters": {"usage_point_id": []}}},
+        {"status_code": 400, "json": {"code": "400", "libelle": "segment"}},
+    ])
+    assert apiDirect.list_pdls(CLIENT_ID, SECRET, VERSION) == []
+
+
+@pytest.mark.parametrize(
+    ("status", "body", "error"),
+    [
+        (403, NOT_SUBSCRIBED, apiDirect.NotSubscribedError),
+        (403, {"code": "403", "libelle": "non autorisé"}, PermissionError),
+        (404, {"code": "404", "libelle": "PRM non existant"}, LookupError),
+        (500, {}, ConnectionError),
+    ],
+)
+def test_check_pdl_errors(requests_mock, status, body, error):
+    _token(requests_mock)
+    requests_mock.get(
+        f"{apiDirect.CONTRACT_SUMMARY_URL}/{PRM}", status_code=status, json=body
+    )
+    with pytest.raises(error):
+        apiDirect.check_pdl(CLIENT_ID, SECRET, VERSION, PRM)
+
+
+def test_check_pdl_ok(requests_mock):
+    _token(requests_mock)
+    requests_mock.get(f"{apiDirect.CONTRACT_SUMMARY_URL}/{PRM}", json={"segments": []})
+    apiDirect.check_pdl(CLIENT_ID, SECRET, VERSION, PRM)
