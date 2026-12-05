@@ -17,7 +17,7 @@ import homeassistant.helpers.config_validation as cv
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STARTED
 from homeassistant.core import CoreState, HomeAssistant
-from homeassistant.exceptions import ConfigEntryAuthFailed, ConfigEntryNotReady
+from homeassistant.exceptions import ConfigEntryAuthFailed
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.update_coordinator import DataUpdateCoordinator
@@ -161,10 +161,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await coordinator._async_update_data_enedis()
 
     if hass.state == CoreState.running:
-        await _enable_scheduled_myEnedis()
-        if not all(c.last_update_success for c in coordinators.values()):
-            raise ConfigEntryNotReady
-
+        # En arrière-plan : une mise à jour enchaîne une vingtaine d'appels
+        # espacés de plusieurs secondes par PDL ; l'attendre ici bloquerait la
+        # mise en place de l'entrée jusqu'à ce que Home Assistant l'annule.
+        entry.async_create_background_task(
+            hass, _enable_scheduled_myEnedis(), name=f"myenedis {entry.title}"
+        )
     else:
         hass.bus.async_listen_once(
             EVENT_HOMEASSISTANT_STARTED, _enable_scheduled_myEnedis

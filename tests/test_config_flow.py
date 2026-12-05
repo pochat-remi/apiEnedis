@@ -605,3 +605,42 @@ async def test_enedis_direct_reauth_without_perimeter(hass, no_update):
         await hass.async_block_till_done()
     assert result["reason"] == "reauth_successful"
     assert entry.state is ConfigEntryState.LOADED
+
+
+async def test_setup_does_not_wait_for_first_update(hass):
+    """La première mise à jour (longue) se fait en arrière-plan."""
+    import threading
+
+    release = threading.Event()
+    started = threading.Event()
+    finished = threading.Event()
+
+    def slow_update(self):
+        started.set()
+        release.wait(5)
+        finished.set()
+        return True
+
+    entry = MockConfigEntry(
+        domain=DOMAIN,
+        version=2,
+        options={
+            CONF_SOURCE: SOURCE_ENEDIS,
+            CONF_CLIENT_ID: "app",
+            CONF_CLIENT_SECRET: "s",
+            CONF_PDLS: [PRM_HPHC],
+            CONF_PDL_SETTINGS: {PRM_HPHC: _settings()},
+        },
+    )
+    entry.add_to_hass(hass)
+    with patch(UPDATE_DATA, slow_update):
+        assert await hass.config_entries.async_setup(entry.entry_id)
+        assert entry.state is ConfigEntryState.LOADED
+        assert not finished.is_set()
+        await hass.async_add_executor_job(started.wait, 5)
+        assert started.is_set() and not release.is_set()
+        release.set()
+        # Les tâches d'arrière-plan ne sont pas attendues par block_till_done
+        await hass.async_add_executor_job(finished.wait, 5)
+        await hass.async_block_till_done()
+    assert finished.is_set()
