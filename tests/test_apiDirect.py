@@ -395,8 +395,9 @@ def test_optional_load_curve(code, blocks):
         raise Exception("call", "error", code)
 
     if blocks:
-        with pytest.raises(Exception):
+        with pytest.raises(Exception, match=code) as err:
             myE._optionalLoadCurve(refused)
+        assert err.value.args == ("call", "error", code)
     else:
         myE._optionalLoadCurve(refused)
 
