@@ -7,6 +7,7 @@ listeMessages = {
     "Internal Server error": "Erreur Interne Enedis",
     "result_500": "Erreur interne Enedis(500)",
     "UNKERROR_001": "Erreur interne Enedis(001)",
+    "ENEDIS_500": "Erreur technique Enedis, nouvel essai dans une heure",
     "UNKERROR_002": "Erreur timeout",
     "UNKERROR_003": "Client inconnu, "
     "veuillez valider vos consentements avant d'utiliser nos services",

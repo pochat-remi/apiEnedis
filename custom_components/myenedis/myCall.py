@@ -187,7 +187,12 @@ class myCall:
                 continue
             except requests.exceptions.RequestException as exc:
                 _LOGGER.error(f"{logPrefix}erreur réseau : {exc}")
-                dataAnswer = apiV2.error_answer(500, f"Erreur réseau : {exc}")
+                if self._serviceEnedis == _ENEDIS_Direct:
+                    dataAnswer = apiDirect.error_answer(
+                        apiDirect.SERVER_ERROR, f"Erreur réseau : {exc}"
+                    )
+                else:
+                    dataAnswer = apiV2.error_answer(500, f"Erreur réseau : {exc}")
                 self.setLastAnswer(dataAnswer)
                 break
 

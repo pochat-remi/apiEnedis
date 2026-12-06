@@ -296,6 +296,11 @@ data:
 
 ## Historique des versions
 
+**3.2.3** accès direct Enedis : une erreur technique d'Enedis (500) est une
+erreur d'appel, retentée une heure plus tard (elle passait pour une mise à jour
+réussie sans valeur, retentée le lendemain) ; erreurs attribuées à Enedis, et
+non à MyElectricalData
+
 **3.2.2** mise en place d'une entrée sans attendre la première mise à jour
 (elle se fait en arrière-plan) ; détail des erreurs Enedis dans le journal
 
