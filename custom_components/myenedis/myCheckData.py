@@ -88,9 +88,13 @@ class myCheckData:
                     "Collecte de données non activée sur le site enedis.fr",
                 )
             # No consent can be found for this customer and this usage point
+            # ADAM-ERR0123 : période antérieure à la mise en service, ou rien à
+            # mesurer (production d'un compteur qui ne produit pas) : pas de
+            # donnée, comme pour les périodes (checkDataPeriod)
             if dataAnswer[API.ERROR_CODE] in [
                 "ADAM-DC-0008",
                 "ADAM-ERR0069",
+                "ADAM-ERR0123",
                 "UNKERROR_002",
             ]:
                 return False

@@ -296,6 +296,9 @@ data:
 
 ## Historique des versions
 
+**3.2.5** compteur sans production (ADAM-ERR0123) : production à 0 au lieu
+d'une erreur qui relançait toute la mise à jour chaque heure
+
 **3.2.4** courbe de charge facultative : quand Enedis la refuse faute de
 quota (fréquent via MyElectricalData), la mise à jour continue (jour, semaine,
 mois, année, puissance max) ; seule la répartition heures creuses / pleines

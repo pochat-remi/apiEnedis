@@ -402,6 +402,38 @@ def test_optional_load_curve(code, blocks):
         myE._optionalLoadCurve(refused)
 
 
+def test_no_production_does_not_fail_update(requests_mock, monkeypatch, tmpdir):
+    """Compteur sans production (ADAM-ERR0123) : production à 0, mise à jour
+    réussie, et non retentée toutes les heures."""
+    for name in ("INITIAL_CALL_DELAY", "NEXT_MIN_CALL_DELAY", "MAX_CALL_DELAY"):
+        monkeypatch.setattr(myCall, name, 0)
+    monkeypatch.setattr(myCall.myCall, "_MyCallsByPdl", {})
+    _token(requests_mock)
+    requests_mock.get(
+        re.compile(re.escape(apiDirect.BASE_URL) + "/(mesures|contract|comptage).*"),
+        json=FakeEnedis(),
+    )
+    requests_mock.get(
+        f"{apiDirect.MEASURES_URL}/production_quotidienne",
+        status_code=400,
+        json={"error": "ADAM-ERR0123",
+              "error_description": "Période antérieure à la mise en service"},
+    )
+
+    myE = myClientEnedis(
+        SECRET, PRM, heuresCreusesON=True,
+        serviceEnedis=_ENEDIS_Direct, clientId=CLIENT_ID,
+    )
+    myE.setPathArchive(str(tmpdir))
+    monkeypatch.setattr(myE, "getHorairePossible", lambda: True)
+    myE.getData()
+
+    assert myE.getStatusLastCall() is True
+    assert myE.getErrorLastCall() == ""
+    assert myE.getYesterday().getValue() == 1000
+    assert myE.getProductionYesterday().getValue() == 0
+
+
 def test_list_pdls_other_layout(requests_mock):
     """PRM ailleurs que dans query_parameters : retrouvés quand même."""
     _token(requests_mock)
