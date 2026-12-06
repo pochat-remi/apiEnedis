@@ -137,7 +137,7 @@ def test_load_curve_already_end_of_interval(requests_mock):
         (403, {"code": "403", "libelle": "Client non autorisé"}, "UNAUTHORIZED"),
         (404, {"error": "not_found"}, "no_data_found"),
         (429, {}, "RATE_LIMITED"),
-        (503, "indisponible", 500),
+        (503, "indisponible", apiDirect.SERVER_ERROR),
     ],
 )
 def test_http_errors(requests_mock, status, body, code):
@@ -154,6 +154,7 @@ def test_http_errors(requests_mock, status, body, code):
         PRM, CLIENT_ID, SECRET, VERSION,
     )
     assert answer["error_code"] == code
+    assert answer["tag"] == "enedis"
 
 
 def test_contract(requests_mock):
@@ -312,6 +313,42 @@ def test_full_update_without_tempo_ecowatt(requests_mock, monkeypatch, tmpdir):
     )
 
 
+def test_server_error_retried_within_the_hour(requests_mock, monkeypatch, tmpdir):
+    """Erreur technique Enedis (500) : mise à jour en erreur, retentée une heure
+    plus tard, et non une mise à jour « réussie » sans valeur."""
+    for name in ("INITIAL_CALL_DELAY", "NEXT_MIN_CALL_DELAY", "MAX_CALL_DELAY"):
+        monkeypatch.setattr(myCall, name, 0)
+    monkeypatch.setattr(myCall.myCall, "_MyCallsByPdl", {})
+    _token(requests_mock)
+    enedis = FakeEnedis()
+    requests_mock.get(
+        re.compile(re.escape(apiDirect.BASE_URL) + "/(contract|comptage).*"),
+        json=enedis,
+    )
+    measures = requests_mock.get(
+        re.compile(re.escape(apiDirect.MEASURES_URL) + ".*"),
+        status_code=500,
+        json={"error": "Internal Server Error",
+              "error_description": "Erreur technique. Réessayez plus tard."},
+    )
+
+    myE = myClientEnedis(
+        SECRET, PRM, heuresCreusesON=True,
+        serviceEnedis=_ENEDIS_Direct, clientId=CLIENT_ID,
+    )
+    myE.setPathArchive(str(tmpdir))
+    monkeypatch.setattr(myE, "getHorairePossible", lambda: True)
+    myE.getData()
+
+    assert myE.getStatusLastCall() is False
+    assert measures.call_count == 1  # arrêt au premier échec
+    assert "Erreur technique Enedis" in myE.getErrorLastCall()
+    assert myE.getCardErrorLastCall().endswith("(ENEDIS_500-enedis)")
+    assert myE.getCallPossible() is False  # pas avant une heure
+    myE.updateTimeLastCall(datetime.datetime.now() - datetime.timedelta(minutes=61))
+    assert myE.getCallPossible() is True
+
+
 def test_list_pdls_other_layout(requests_mock):
     """PRM ailleurs que dans query_parameters : retrouvés quand même."""
     _token(requests_mock)
@@ -385,7 +422,7 @@ def test_error_detail_logged_without_token(requests_mock, caplog):
          "start": "2026-12-01", "end": "2026-12-02"},
         PRM, CLIENT_ID, SECRET, VERSION,
     )
-    assert answer["error_code"] == 500
+    assert answer["error_code"] == apiDirect.SERVER_ERROR
     assert "/mesures/v3/consommation_quotidienne" in caplog.text
     assert "'dateDebut': '2026-12-01'" in caplog.text
     assert "Erreur SI" in caplog.text

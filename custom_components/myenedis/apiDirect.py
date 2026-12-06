@@ -186,6 +186,19 @@ def _log_error(url: str, params: Any, status: int, body: Any) -> None:
     )
 
 
+# Erreur technique d'Enedis (5xx, jeton indisponible, réseau) : une erreur
+# d'appel, retentée une heure plus tard. Le code 500 hérité vaut, lui, « pas de
+# donnée » (myCheckData) : la mise à jour passerait pour réussie, sans valeur,
+# et ne serait retentée que le lendemain.
+SERVER_ERROR = "ENEDIS_500"
+TAG = "enedis"
+
+
+def error_answer(code: Any, message: str) -> dict[str, Any]:
+    """Réponse d'erreur au format hérité, attribuée à Enedis (accès direct)."""
+    return apiV2.error_answer(code, message, tag=TAG)
+
+
 def http_error_answer(status: int, body: Any, measure: bool = True) -> dict[str, Any]:
     """Erreur HTTP Enedis → réponse d'erreur lue par l'intégration."""
     code = message = None
@@ -202,24 +215,27 @@ def http_error_answer(status: int, body: Any, measure: bool = True) -> dict[str,
     if code and str(code).startswith("ADAM-"):
         # Période antérieure à la mise en service, données absentes... :
         # codes déjà traités par myCheckData
-        return apiV2.error_answer(str(code), str(message or ""))
+        return error_answer(str(code), str(message or ""))
     if status == 403 and _is_not_subscribed(body):
-        return apiV2.error_answer(
+        return error_answer(
             "NOT_SUBSCRIBED",
             "API non ajoutée à votre application sur l'espace entreprise Enedis",
         )
     if status in (401, 403):
-        return apiV2.error_answer(
+        return error_answer(
             "UNAUTHORIZED",
             "Accès refusé par Enedis : vérifiez l'application et ses API",
         )
     if status == 404 and measure:
-        return apiV2.error_answer("no_data_found", str(message or "Aucune donnée"))
+        return error_answer("no_data_found", str(message or "Aucune donnée"))
     if status == 429:
-        return apiV2.error_answer("RATE_LIMITED", "Quota d'appels Enedis atteint")
+        return error_answer("RATE_LIMITED", "Quota d'appels Enedis atteint")
     if status >= 500:
-        return apiV2.error_answer(500, f"Erreur serveur Enedis ({status})")
-    return apiV2.error_answer(f"HTTP_{status}", str(message or body)[:300])
+        return error_answer(
+            SERVER_ERROR,
+            f"Erreur technique Enedis ({status}), nouvel essai dans une heure",
+        )
+    return error_answer(f"HTTP_{status}", str(message or body)[:300])
 
 
 def build_measure_request(data: dict[str, Any]) -> tuple[str, dict[str, str]]:
@@ -294,7 +310,7 @@ def fetch(
         if kind == apiV2.TYPE_CONTRACT:
             return _fetch_contract(pdl, client_id, secret, version, timeout)
         if kind in (apiV2.TYPE_TEMPO, apiV2.TYPE_ECOWATT):
-            return apiV2.error_answer(
+            return error_answer(
                 "no_data_found", "Tempo et EcoWatt indisponibles en accès direct"
             )
         url, params = build_measure_request(data)
@@ -302,17 +318,17 @@ def fetch(
             "GET", url, client_id, secret, version, timeout, params=params
         )
     except PermissionError:
-        return apiV2.error_answer(
+        return error_answer(
             "UNAUTHORIZED", "Identifiant ou secret de l'application refusé par Enedis"
         )
     except ConnectionError as exc:
-        return apiV2.error_answer(500, f"Jeton Enedis indisponible : {exc}")
+        return error_answer(SERVER_ERROR, f"Jeton Enedis indisponible : {exc}")
     body = _json(response)
     if response.status_code >= 400:
         _log_error(url, params, response.status_code, body)
         return http_error_answer(response.status_code, body)
     if not isinstance(body, dict):
-        return apiV2.error_answer("UNKERROR_DIRECT", "Réponse inattendue d'Enedis")
+        return error_answer("UNKERROR_DIRECT", "Réponse inattendue d'Enedis")
     return apiV2.measure_to_v5(kind, body, shift=False)
 
 
@@ -325,7 +341,7 @@ def _fetch_contract(pdl, client_id, secret, version, timeout) -> dict[str, Any]:
         _log_error(f"{CONTRACT_SUMMARY_URL}/{pdl}", None, response.status_code, body)
         return http_error_answer(response.status_code, body, measure=False)
     if not isinstance(body, dict):
-        return apiV2.error_answer("UNKERROR_001", "Contrat illisible")
+        return error_answer("UNKERROR_001", "Contrat illisible")
 
     # Plages heures creuses : facultatives (sinon réglage du PDL, ou Base)
     comptage = None

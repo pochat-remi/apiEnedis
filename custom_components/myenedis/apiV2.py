@@ -80,12 +80,17 @@ def build_request(data: dict[str, Any]) -> tuple[str, dict[str, str] | None]:
     raise ValueError(f"Type de requête inconnu : {kind}")
 
 
-def error_answer(code: str, message: str) -> dict[str, Any]:
-    """Réponse d'erreur au format lu par l'intégration (myCheckData, myContrat)."""
+def error_answer(
+    code: str, message: str, tag: str = "myelectricaldata"
+) -> dict[str, Any]:
+    """Réponse d'erreur au format lu par l'intégration (myCheckData, myContrat).
+
+    ``tag`` : origine de l'erreur, affichée avec elle.
+    """
     return {
         API.ERROR_CODE: code,
         API.DESCRIPTION: message,
-        API.TAG: "myelectricaldata",
+        API.TAG: tag,
         API.ALERT_USER: True,
         API.ENEDIS_RETURN: {
             API.ENEDIS_RETURN_ERROR: code,
