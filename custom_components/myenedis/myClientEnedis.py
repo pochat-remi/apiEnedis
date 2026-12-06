@@ -38,6 +38,10 @@ from .myDataEnedisTempo import myDataEnedisTempo
 log = logging.getLogger(__nameMyEnedis__)
 
 
+# Quota d'appels atteint : chez Enedis via MyElectricalData, ou en accès direct
+RATE_LIMIT_CODES = ("ENEDIS_RATE_LIMITED", "RATE_LIMITED")
+
+
 class myClientEnedis:
     def __init__(
         self,
@@ -1130,12 +1134,12 @@ class myClientEnedis:
                 self.getStatusLastCall()
                 or self.lastMethodCallError == "updateDataYesterdayHCHP"
             ):
-                self.updateDataYesterdayHCHP()
+                self._optionalLoadCurve(self.updateDataYesterdayHCHP)
             if (
                 self.getStatusLastCall()
                 or self.lastMethodCallError == "updateLast7DaysDetails"
             ):
-                self.updateLast7DaysDetails()
+                self._optionalLoadCurve(self.updateLast7DaysDetails)
             if (
                 self.getStatusLastCall()
                 or self.lastMethodCallError == "updateCurrentMonth"
@@ -1183,6 +1187,29 @@ class myClientEnedis:
                 self.updateTimeLastCall()
             self.updateStatusLastCall(True)
             log.info("mise à jour effectuee consommation")
+
+    def _optionalLoadCurve(self, update):
+        """Courbe de charge (heures creuses / pleines) : facultative.
+
+        Quand Enedis la refuse faute de quota (fréquent via MyElectricalData,
+        qui partage le sien entre tous ses utilisateurs), le reste de la mise
+        à jour continue : consommation du jour, de la semaine, du mois, de
+        l'année... Seule la répartition heures creuses / pleines manque, jusqu'à
+        la prochaine mise à jour.
+        """
+        try:
+            update()
+        except Exception as inst:
+            if inst.args[:2] != ("call", "error") or (
+                len(inst.args) < 3 or inst.args[2] not in RATE_LIMIT_CODES
+            ):
+                raise
+            log.warning(
+                "%s - courbe de charge refusée (%s) : heures creuses / pleines"
+                " absentes, le reste de la mise à jour continue",
+                self.contract.get_PDL_ID(),
+                inst.args[2],
+            )
 
     def callProduction(self):
         if self.isProduction():
