@@ -296,6 +296,11 @@ data:
 
 ## Historique des versions
 
+**3.2.4** courbe de charge facultative : quand Enedis la refuse faute de
+quota (fréquent via MyElectricalData), la mise à jour continue (jour, semaine,
+mois, année, puissance max) ; seule la répartition heures creuses / pleines
+manque jusqu'à la mise à jour suivante
+
 **3.2.3** accès direct Enedis : une erreur technique d'Enedis (500) est une
 erreur d'appel, retentée une heure plus tard (elle passait pour une mise à jour
 réussie sans valeur, retentée le lendemain) ; erreurs attribuées à Enedis, et

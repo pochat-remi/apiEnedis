@@ -349,6 +349,58 @@ def test_server_error_retried_within_the_hour(requests_mock, monkeypatch, tmpdir
     assert myE.getCallPossible() is True
 
 
+def test_load_curve_refused_does_not_block_update(requests_mock, monkeypatch, tmpdir):
+    """Courbe de charge refusée faute de quota : le reste de la mise à jour
+    continue (jour, mois, puissance max...), sans heures creuses / pleines."""
+    for name in ("INITIAL_CALL_DELAY", "NEXT_MIN_CALL_DELAY", "MAX_CALL_DELAY"):
+        monkeypatch.setattr(myCall, name, 0)
+    monkeypatch.setattr(myCall.myCall, "_MyCallsByPdl", {})
+    _token(requests_mock)
+    enedis = FakeEnedis()
+    requests_mock.get(
+        re.compile(re.escape(apiDirect.BASE_URL) + "/(mesures|contract|comptage).*"),
+        json=enedis,
+    )
+    requests_mock.get(
+        re.compile(re.escape(apiDirect.MEASURES_URL) + "/courbe_de_charge.*"),
+        status_code=429, json={},
+    )
+
+    myE = myClientEnedis(
+        SECRET, PRM, heuresCreusesON=True,
+        serviceEnedis=_ENEDIS_Direct, clientId=CLIENT_ID,
+    )
+    myE.setPathArchive(str(tmpdir))
+    monkeypatch.setattr(myE, "getHorairePossible", lambda: True)
+    myE.getData()
+
+    assert myE.getStatusLastCall() is True
+    assert myE.getErrorLastCall() == ""
+    assert myE.getYesterday().getValue() == 1000
+    assert myE.getCurrentMonth().getValue() > 0
+    assert myE.getYesterdayConsumptionMaxPower().getValue() == 3000
+    assert myE.getYesterdayHCHP().getHC() == 0
+
+
+@pytest.mark.parametrize(
+    ("code", "blocks"),
+    [("ENEDIS_RATE_LIMITED", False), ("RATE_LIMITED", False),
+     (apiDirect.SERVER_ERROR, True)],
+)
+def test_optional_load_curve(code, blocks):
+    """Seul un refus faute de quota est ignoré ; toute autre erreur remonte."""
+    myE = myClientEnedis(SECRET, PRM)
+
+    def refused():
+        raise Exception("call", "error", code)
+
+    if blocks:
+        with pytest.raises(Exception):
+            myE._optionalLoadCurve(refused)
+    else:
+        myE._optionalLoadCurve(refused)
+
+
 def test_list_pdls_other_layout(requests_mock):
     """PRM ailleurs que dans query_parameters : retrouvés quand même."""
     _token(requests_mock)
