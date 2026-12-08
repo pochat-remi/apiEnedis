@@ -878,6 +878,36 @@ class myClientEnedis:
     def getLast7DaysDetails(self):
         return self._last7DaysDetails
 
+    def _sansHeuresCreuses(self):
+        return self.contract is not None and not self.contract.getHeuresCreuses()
+
+    def getLast7DaysHPHC(self):
+        """Heures pleines / creuses des 7 derniers jours, par date.
+
+        Sans courbe de charge (refusée faute de quota), un contrat sans heures
+        creuses a tout en heures pleines : la consommation journalière suffit.
+        """
+        joursHP = dict(self._last7DaysDetails.getDaysHP())
+        joursHC = dict(self._last7DaysDetails.getDaysHC())
+        if self._sansHeuresCreuses():
+            for jour, valeur in self._last7Days.getDays().items():
+                if jour not in joursHP and jour not in joursHC:
+                    joursHP[jour] = valeur
+                    joursHC[jour] = 0
+        return joursHP, joursHC
+
+    def getYesterdayHCHPValues(self):
+        """(heures creuses, heures pleines) d'hier, en Wh.
+
+        Sans courbe de charge, un contrat sans heures creuses reprend la
+        consommation d'hier en heures pleines.
+        """
+        hc = self._yesterdayHCHP.getHC()
+        hp = self._yesterdayHCHP.getHP()
+        if hc + hp == 0 and self._sansHeuresCreuses():
+            hp = self._yesterday.getValue()
+        return hc, hp
+
     def getCurrentWeek(self):
         return self._currentWeek
 
@@ -1210,6 +1240,8 @@ class myClientEnedis:
                 self.contract.get_PDL_ID(),
                 inst.args[2],
             )
+            # Simple avertissement : pas de message d'erreur sur la carte
+            self._myCalli.setLastAnswer(None)
 
     def callProduction(self):
         if self.isProduction():

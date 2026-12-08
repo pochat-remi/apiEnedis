@@ -46,31 +46,17 @@ class manageSensorState:
         dataAvailable = False
         yesterdayDate = None
         if self._myDataEnedis.contract is not None:
-            if (
-                self._myDataEnedis.getYesterdayHCHP().getHC()
-                + self._myDataEnedis.getYesterdayHCHP().getHP()
-            ) != 0:  # on a eut des données
+            hc, hp = self._myDataEnedis.getYesterdayHCHPValues()
+            if (hc + hp) != 0:  # on a eut des données
                 status_counts["yesterday_HC_cost"] = "{:.3f}".format(
-                    0.001
-                    * self._myDataEnedis.getHCCost(
-                        self._myDataEnedis.getYesterdayHCHP().getHC()
-                    )
+                    0.001 * self._myDataEnedis.getHCCost(hc)
                 )
                 status_counts["yesterday_HP_cost"] = "{:.3f}".format(
-                    0.001
-                    * self._myDataEnedis.getHPCost(
-                        self._myDataEnedis.getYesterdayHCHP().getHP()
-                    )
+                    0.001 * self._myDataEnedis.getHPCost(hp)
                 )
                 daily_cost = "{:.2f}".format(
-                    0.001
-                    * self._myDataEnedis.getHCCost(
-                        self._myDataEnedis.getYesterdayHCHP().getHC()
-                    )
-                    + 0.001
-                    * self._myDataEnedis.getHPCost(
-                        self._myDataEnedis.getYesterdayHCHP().getHP()
-                    )
+                    0.001 * self._myDataEnedis.getHCCost(hc)
+                    + 0.001 * self._myDataEnedis.getHPCost(hp)
                 )
                 yesterdayDate = self._myDataEnedis.getYesterday().getDateDeb()
                 status_counts["daily_cost"] = daily_cost
@@ -312,7 +298,9 @@ class manageSensorState:
                             "yesterdayConsumptionMaxPower"
                         ] = data.getYesterdayConsumptionMaxPower().getValue()
                         status["last_week"] = data.getLastWeek().getValue()
-                        last7daysHP = data.getLast7DaysDetails().getDaysHP()
+                        last7daysHP, last7daysHC = data.getLast7DaysHPHC()
+                        # sans courbe de charge : consommation journalière
+                        last7days = data.getLast7Days().getDays()
 
                         # TODO: Verifier si les deux lignes suivants sont utiles!
                         listeClef: list[str] = list(last7daysHP.keys())
@@ -330,7 +318,6 @@ class manageSensorState:
                             if clef in last7daysHP.keys():
                                 valeur = last7daysHP[clef]
                             status[f"day_{niemejour}_HP"] = valeur
-                        last7daysHC = data.getLast7DaysDetails().getDaysHC()
                         niemejour = 0
                         for clef in listeClef:
                             niemejour += 1
@@ -411,6 +398,8 @@ class manageSensorState:
                             ):
                                 sommeFloat = last7daysHP[clef] + last7daysHC[clef]
                                 somme = f"{0.001 * sommeFloat:.2f}"
+                            elif clef in last7days:
+                                somme = f"{0.001 * last7days[clef]:.2f}"
                             status[f"day_{niemejour}"] = somme
                             daily.append(somme)
                         status["daily"] = daily
@@ -418,9 +407,8 @@ class manageSensorState:
                         status["halfhourly"] = []
 
                         # Intermediate variables
-                        prevDayHC = data.getYesterdayHCHP().getHC()
+                        prevDayHC, prevDayHP = data.getYesterdayHCHPValues()
                         prevDayHCCost = data.getHCCost(prevDayHC) * 0.001
-                        prevDayHP = data.getYesterdayHCHP().getHP()
                         prevDayHPCost = data.getHPCost(prevDayHP) * 0.001
                         prevDailyCost = prevDayHCCost + prevDayHPCost
 

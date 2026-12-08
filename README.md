@@ -296,6 +296,11 @@ data:
 
 ## Historique des versions
 
+**3.2.6** courbe de charge refusée : la carte affiche quand même la
+consommation des 7 derniers jours (consommation journalière) ; sans heures
+creuses, tout est compté en heures pleines, coût compris ; le refus n'est plus
+affiché en erreur sur la carte (simple avertissement dans le journal)
+
 **3.2.5** compteur sans production (ADAM-ERR0123) : production à 0 au lieu
 d'une erreur qui relançait toute la mise à jour chaque heure
 
