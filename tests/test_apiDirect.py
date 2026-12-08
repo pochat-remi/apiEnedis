@@ -11,6 +11,7 @@ import requests
 from custom_components.myenedis import apiDirect, myCall
 from custom_components.myenedis.const import _ENEDIS_Direct
 from custom_components.myenedis.myClientEnedis import myClientEnedis
+from custom_components.myenedis.sensorEnedis import manageSensorState
 
 PRM = "30000000000001"
 NOT_SUBSCRIBED = {
@@ -380,6 +381,77 @@ def test_load_curve_refused_does_not_block_update(requests_mock, monkeypatch, tm
     assert myE.getCurrentMonth().getValue() > 0
     assert myE.getYesterdayConsumptionMaxPower().getValue() == 3000
     assert myE.getYesterdayHCHP().getHC() == 0
+    # simple avertissement dans le journal, pas d'erreur sur la carte
+    assert myE.getCardErrorLastCall() == ""
+
+
+def _update_without_load_curve(requests_mock, monkeypatch, tmpdir, heuresCreusesON):
+    for name in ("INITIAL_CALL_DELAY", "NEXT_MIN_CALL_DELAY", "MAX_CALL_DELAY"):
+        monkeypatch.setattr(myCall, name, 0)
+    monkeypatch.setattr(myCall.myCall, "_MyCallsByPdl", {})
+    _token(requests_mock)
+    requests_mock.get(
+        re.compile(re.escape(apiDirect.BASE_URL) + "/(mesures|contract|comptage).*"),
+        json=FakeEnedis(),
+    )
+    requests_mock.get(
+        re.compile(re.escape(apiDirect.MEASURES_URL) + "/courbe_de_charge.*"),
+        status_code=429, json={},
+    )
+    myE = myClientEnedis(
+        SECRET, PRM, heuresCreusesON=heuresCreusesON,
+        heuresCreusesCost=0.15, heuresPleinesCost=0.20,
+        serviceEnedis=_ENEDIS_Direct, clientId=CLIENT_ID,
+    )
+    myE.setPathArchive(str(tmpdir))
+    monkeypatch.setattr(myE, "getHorairePossible", lambda: True)
+    myE.getData()
+    mSS = manageSensorState()
+    mSS.init(myE, version="test")
+    status, _ = mSS.getStatus()
+    return myE, mSS, status
+
+
+def test_card_values_without_load_curve_base_contract(
+    requests_mock, monkeypatch, tmpdir
+):
+    """Contrat sans heures creuses et courbe de charge refusée : la carte
+    affiche quand même les 7 derniers jours et le coût, tout en heures pleines."""
+    myE, mSS, status = _update_without_load_curve(
+        requests_mock, monkeypatch, tmpdir, heuresCreusesON=False
+    )
+    assert myE.getStatusLastCall() is True
+    for n in range(1, 8):
+        assert status[f"day_{n}"] == "1.00"
+        assert status[f"day_{n}_HP"] == 1000
+        assert status[f"day_{n}_HC"] == 0
+    assert status["daily"] == ["1.00"] * 7
+    assert status["dailyweek_HP"] == ["1.000"] * 7
+    assert status["dailyweek_cost"] == ["0.20"] * 7
+    assert status["yesterday_HP"] == "1.000"
+    assert status["yesterday_HC"] == "0.000"
+    assert status["daily_cost"] == "0.20"
+    assert status["peak_offpeak_percent"] == "100.00"
+    assert status["errorLastCall"] == ""
+    dataAvailable, _, cost, state = mSS.getStatusYesterdayCost()
+    assert dataAvailable is True and state == "0.20"
+
+
+def test_card_values_without_load_curve_offpeak_contract(
+    requests_mock, monkeypatch, tmpdir
+):
+    """Contrat heures creuses et courbe de charge refusée : total de chaque
+    jour affiché, répartition heures creuses / pleines inconnue."""
+    _, _, status = _update_without_load_curve(
+        requests_mock, monkeypatch, tmpdir, heuresCreusesON=True
+    )
+    for n in range(1, 8):
+        assert status[f"day_{n}"] == "1.00"
+        assert status[f"day_{n}_HP"] == -1
+        assert status[f"day_{n}_HC"] == -1
+    assert status["dailyweek_cost"] == [-1] * 7
+    assert status["yesterday_HCHP"] == "0.000"
+    assert status["errorLastCall"] == ""
 
 
 @pytest.mark.parametrize(
@@ -399,7 +471,13 @@ def test_optional_load_curve(code, blocks):
             myE._optionalLoadCurve(refused)
         assert err.value.args == ("call", "error", code)
     else:
+        myE._myCalli.setLastAnswer(
+            {"alert_user": True, "description": "Quota", "tag": "enedis",
+             "error_code": code}
+        )
         myE._optionalLoadCurve(refused)
+        # simple avertissement : la carte n'affiche pas le refus
+        assert myE.getCardErrorLastCall() == ""
 
 
 def test_no_production_does_not_fail_update(requests_mock, monkeypatch, tmpdir):

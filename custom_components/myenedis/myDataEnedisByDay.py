@@ -10,6 +10,7 @@ except ImportError:
 
 import logging
 
+from . import apiconst as API
 from .myCheckData import myCheckData
 from .myDataControl import getInformationDataControl, okDataControl
 
@@ -35,6 +36,18 @@ class myDataEnedisByDay:
 
     def getValue(self):
         return self._value
+
+    def getDays(self):
+        """Consommation de chaque jour reçu, en Wh, par date (AAAA-MM-JJ)."""
+        jours = {}
+        data = self._data
+        if isinstance(data, dict) and isinstance(data.get(API.METER_READING), dict):
+            for x in data[API.METER_READING].get("interval_reading", []):
+                try:
+                    jours[str(x["date"])[:10]] = int(x["value"])
+                except (KeyError, TypeError, ValueError):
+                    continue
+        return jours
 
     def getDateFin(self):
         return self._dateFin
