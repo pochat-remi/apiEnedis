@@ -238,6 +238,8 @@ def test_update_data(caplog, tmpdir):
         # Failing getData because of previous timeouts, more than hour later
         LOGGER.debug("Test that fetches succeed because previous timeout is old")
         datetime.datetime.delta(minutes=30, seconds=10)  # type: ignore[attr-defined]
+        # une seule mise à jour par jour : la précédente date d'hier
+        myE.updateTimeLastCall(datetime.datetime.now() - datetime.timedelta(days=1))
         v2mock.register(m, SEQUENCE_2)
         success = myE.getData()
 

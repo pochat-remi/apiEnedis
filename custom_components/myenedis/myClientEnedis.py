@@ -42,6 +42,17 @@ log = logging.getLogger(__nameMyEnedis__)
 RATE_LIMIT_CODES = ("ENEDIS_RATE_LIMITED", "RATE_LIMITED")
 
 
+# Réponses qui disent « rien sur cette période », et non « réessayez »
+SANS_DONNEE = (
+    "no_data_found",
+    "ADAM-ERR0123",
+    "ADAM-ERR0069",
+    "ADAM-ERR0075",
+    "ADAM-DC-0008",
+    "UNKERROR_002",
+)
+
+
 class myClientEnedis:
     def __init__(
         self,
@@ -221,7 +232,7 @@ class myClientEnedis:
                     lastUpdate = datetime.datetime.strptime(
                         lastUpdate, "%Y-%m-%d %H:%M:%S.%f"
                     )
-                    self.updateLastUpdate(lastCall)
+                    self.updateLastUpdate(lastUpdate)
                 statutLastCall = lastCallInformation.get("statutLastCall", None)
                 log.info(f"manageLastCallJson : statutLastCall : {statutLastCall}")
                 if statutLastCall is not None:
@@ -249,69 +260,51 @@ class myClientEnedis:
         self.setDataJsonValue("lastCall", data)
 
     def writeDataJson(self):
+        """Garde tout sur le disque. Une réponse en erreur n'écrase rien."""
         import json
+        import os
 
-        directory = f"{self.getPathArchive()}/"
-        for clef in self.getDataJsonKeys():
+        for clef in list(self.getDataJsonKeys()):
+            data = self.getDataJsonValue(clef)
+            if data is None or (isinstance(data, dict) and API.ERROR_CODE in data):
+                continue
+            nomfichier = f"{self.getPathArchive()}/{clef}.json"
             try:
-                data = {}
-                nomfichier = directory + clef + ".json"
-                data = self.getDataJsonValue(clef)
-                # si la date est du timeout, alors on ecrit
-                nePasEcrire = False
-                if API.ENEDIS_RETURN in data:
-                    enedis_return = data[API.ENEDIS_RETURN]
-                    if API.ENEDIS_RETURN_ERROR in enedis_return:
-                        nePasEcrire = enedis_return[API.ENEDIS_RETURN_ERROR] in (
-                            "UNKERROR_TIMEOUT",
-                            "UNAVAILABLE",
-                        )
-                log.info(f" >>>> ecriture : {nomfichier} / {data}")
-                if not nePasEcrire:
-                    with open(nomfichier, "w") as outfile:
-                        json.dump(data, outfile)
-            except:
-                log.error(f" >>>> erreur ecriture : {nomfichier} / {data}")
-                exc_type, exc_value, exc_traceback = sys.exc_info()
-                log.error(sys.exc_info())
+                with open(nomfichier + ".tmp", "w") as outfile:
+                    json.dump(data, outfile)
+                os.replace(nomfichier + ".tmp", nomfichier)
+            except (OSError, TypeError, ValueError) as exc:
+                log.error("%s non enregistré : %s", nomfichier, exc)
 
     def getData(self) -> bool:
-        # ### A VOIR ###
-        # # supprimer test ecrire sur ok present ou non !!! pas d'interet
-        #   self.setDataJsonCopy() # pourquoi cela ? vu qu'on l'a mis juste
-        #   avant ... pas besoin du default !!!!
-        log.debug(f" {self._PDL_ID} >>>> getData, self._dataJson ? {self._dataJson}")
-        forceCallJson = self._forceCallJson
         if not self.contract.isLoaded:
-            log.debug(f"contract ? {self.contract.get_PDL_ID()}")
             try:
-                if self.getCallPossible():
-                    self.updateContract()
+                garde = self.getDataJsonValue("updateContract")
+                if self._utilisable(garde) or self.getCallPossible():
+                    if not self._utilisable(garde):
+                        self.setDataJsonValue("updateContract", None)
+                        premier = self.getTimeLastCall() is None
+                        self.updateTimeLastCall()
+                        self.setlastCallJson()
+                        self.writeDataJson()
+                        self.updateContract()
+                        self.writeDataJson()
+                        if self.contract.isLoaded:
+                            # le contrat fait partie de la mise à jour du jour
+                            self._timeLastUpdate = None if premier else (
+                                self.getTimeLastCall() - datetime.timedelta(days=1)
+                            )
+                    else:
+                        self.updateContract()
                 # Plages heures creuses : celles des réglages du PDL, sinon
                 # celles du contrat (une fois chargé), aucune sans contrat HP/HC
                 self.contract.updateHCHP()
-                log.debug(f"contract ?(end) {self.contract.get_PDL_ID()}")
             except Exception as inst:
-                log.error(f"myEnedis err {inst}")
-                log.error(traceback.format_exc())
-                log.error("-" * 60)
-                exc_type, exc_value, exc_traceback = sys.exc_info()
-                log.warning(sys.exc_info())
+                log.error("%s - contrat : %s", self._PDL_ID, inst)
                 self.updateStatusLastCall(False)
-                self.updateTimeLastCall()
                 self.updateErrorLastCall(str(inst))
-                log.error(f"LastMethodCall : {self.lastMethodCall}")
-
         if self.contract.isLoaded:
             self.update()
-            self.setlastCallJson()
-            log.info(f"UpdateRealise : {self.getUpdateRealise()}")
-            if self.getUpdateRealise() and not forceCallJson:
-                self.writeDataJson()
-
-        else:
-            # on a eut un probleme lors de l'appel
-            pass
         return True
 
     @property
@@ -632,6 +625,13 @@ class myClientEnedis:
         self.setDataRequestJson(clefFunction, self._lastYear)
         self.setNbCall(self._lastYear.getNbCall())
 
+    @staticmethod
+    def _unAnAvant(jour):
+        try:
+            return jour.replace(year=jour.year - 1)
+        except ValueError:  # 29 février
+            return jour.replace(year=jour.year - 1, day=28)
+
     def updateYesterdayLastYear(self, data=None, withControl=True):
         clefFunction = "updateYesterdayLastYear"
         self.lastMethodCall = clefFunction
@@ -639,7 +639,7 @@ class myClientEnedis:
         if data is None:
             data = self.getDataJsonValue(clefFunction)
         today = datetime.date.today()
-        todayLastYear = today.replace(year=today.year - 1)
+        todayLastYear = self._unAnAvant(today)
         hier = (todayLastYear - datetime.timedelta(1)).strftime(_formatDateYmd)
         cejour = todayLastYear.strftime(_formatDateYmd)
         deb = self.contract.minCompareDateContract(hier)
@@ -666,9 +666,14 @@ class myClientEnedis:
 
         today = datetime.date.today()
         numWeek = today.isocalendar()[1]  # numero de la semaine
-        previousYear = today.year - 1
-        d = f"{previousYear}-W{numWeek}"
-        rfirstdateofweek = datetime.datetime.strptime(d + "-1", "%G-W%V-%u")
+        previousYear = today.isocalendar()[0] - 1
+        # Toutes les années n'ont pas de semaine 53 : le 28 décembre est
+        # toujours dans la dernière
+        numWeek = min(numWeek, datetime.date(previousYear, 12, 28).isocalendar()[1])
+        rfirstdateofweek = datetime.datetime.combine(
+            datetime.date.fromisocalendar(previousYear, numWeek, 1),
+            datetime.time(),
+        )
         # on recule d'un jour, car on a pas les données du jours,
         #   vs on a celle de l'an passé
         r = rfirstdateofweek + datetime.timedelta(
@@ -709,7 +714,7 @@ class myClientEnedis:
         debCurrentMonthPreviousYear = today.replace(
             day=1, year=today.year - 1
         ).strftime(_formatDateYmd)
-        cejourPreviousYear = today.replace(year=today.year - 1).strftime(_formatDateYmd)
+        cejourPreviousYear = self._unAnAvant(today).strftime(_formatDateYmd)
 
         deb = self.contract.minCompareDateContract(debCurrentMonthPreviousYear)
         fin = self.contract.maxCompareDateContract(cejourPreviousYear)
@@ -1097,18 +1102,12 @@ class myClientEnedis:
     def getCallPossible(self, trace=False):
         currentDateTime = datetime.datetime.now()
 
-        callpossible = self.getHorairePossible() and (
-            self.getLastCallHier()
-            or (self.getTimeLastCall() is None)
-            or (
-                self.getStatusLastCall() is False
-                and self.getDelayIsGoodAfterError(currentDateTime)
-            )
+        # Une seule mise à jour par jour, réussie ou non : le quota d'Enedis est
+        # partagé, et un redémarrage ne doit rien redemander.
+        dernier = self.getTimeLastCall()
+        callpossible = dernier is None or (
+            self.getHorairePossible() and dernier.date() < currentDateTime.date()
         )
-
-        # si on doit prendre les informations des fichiers de sauvegarde
-        if self._forceCallJson:
-            callpossible = True
 
         level = logging.ERROR if trace else logging.INFO
         log.log(
@@ -1140,294 +1139,128 @@ class myClientEnedis:
         log.log(level, f"myEnedis ...<< call Possible >> : {callpossible}??")
         return callpossible
 
-    def callConsommation(self):
-        if self.isConsommation():
-            self._niemeAppel += 1
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateYesterday"
-            ):
-                self.updateYesterday()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateCurrentWeek"
-            ):
-                self.updateCurrentWeek()
-            if self.getStatusLastCall() or self.lastMethodCallError == "updateLastWeek":
-                self.updateLastWeek()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateLast7Days"
-            ):
-                self.updateLast7Days()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateDataYesterdayHCHP"
-            ):
-                self._optionalLoadCurve(self.updateDataYesterdayHCHP)
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateLast7DaysDetails"
-            ):
-                self._optionalLoadCurve(self.updateLast7DaysDetails)
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateCurrentMonth"
-            ):
-                self.updateCurrentMonth()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateLastMonth"
-            ):
-                self.updateLastMonth()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateLastMonthLastYear"
-            ):
-                self.updateLastMonthLastYear()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateCurrentYear"
-            ):
-                self.updateCurrentYear()
-            if self.getStatusLastCall() or self.lastMethodCallError == "updateLastYear":
-                self.updateLastYear()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateYesterdayLastYear"
-            ):
-                self.updateYesterdayLastYear()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateCurrentWeekLastYear"
-            ):
-                self.updateCurrentWeekLastYear()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateYesterdayConsumptionMaxPower"
-            ):
-                self.updateYesterdayConsumptionMaxPower()
-            if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateCurrentMonthLastYear"
-            ):
-                self.updateCurrentMonthLastYear()
+    # Chaque étape : son nom (clef du cache) et l'objet qui garde sa valeur.
+    _ETAPES = (
+        ("updateYesterday", "_yesterday"),
+        ("updateCurrentWeek", "_currentWeek"),
+        ("updateLastWeek", "_lastWeek"),
+        ("updateLast7Days", "_last7Days"),
+        ("updateDataYesterdayHCHP", "_yesterdayHCHP"),
+        ("updateLast7DaysDetails", "_last7DaysDetails"),
+        ("updateCurrentMonth", "_currentMonth"),
+        ("updateLastMonth", "_lastMonth"),
+        ("updateLastMonthLastYear", "_lastMonthLastYear"),
+        ("updateCurrentYear", "_currentYear"),
+        ("updateLastYear", "_lastYear"),
+        ("updateYesterdayLastYear", "_yesterdayLastYear"),
+        ("updateCurrentWeekLastYear", "_currentWeekLastYear"),
+        ("updateYesterdayConsumptionMaxPower", "_yesterdayConsumptionMaxPower"),
+        ("updateCurrentMonthLastYear", "_currentMonthLastYear"),
+        ("updateYesterdayProduction", "_productionYesterday"),
+        ("updateEcoWatt", "_ecoWatt"),
+        ("updateTempo", "_tempo"),
+    )
+    _ETAPES_RTE = ("updateEcoWatt", "updateTempo")
 
-            if not self._forceCallJson:
-                self.updateTimeLastCall()
-            self.updateStatusLastCall(True)
-            log.info("mise à jour effectuee consommation")
+    @staticmethod
+    def _utilisable(data) -> bool:
+        return isinstance(data, dict) and API.ERROR_CODE not in data
 
-    def _optionalLoadCurve(self, update):
-        """Courbe de charge (heures creuses / pleines) : facultative.
-
-        Quand Enedis la refuse faute de quota (fréquent via MyElectricalData,
-        qui partage le sien entre tous ses utilisateurs), le reste de la mise
-        à jour continue : consommation du jour, de la semaine, du mois, de
-        l'année... Seule la répartition heures creuses / pleines manque, jusqu'à
-        la prochaine mise à jour.
-        """
+    def _relire(self, nom: str, objet: str, data, demande) -> None:
+        """Remet une étape dans l'état gardé en local, sans aucun appel."""
+        if not self._utilisable(data):
+            return
         try:
-            update()
-        except Exception as inst:
-            if inst.args[:2] != ("call", "error") or (
-                len(inst.args) < 3 or inst.args[2] not in RATE_LIMIT_CODES
-            ):
-                raise
-            log.warning(
-                "%s - courbe de charge refusée (%s) : heures creuses / pleines"
-                " absentes, le reste de la mise à jour continue",
-                self.contract.get_PDL_ID(),
-                inst.args[2],
+            getattr(self, nom)(data=data, withControl=False)
+        except Exception as inst:  # fichier abîmé : cette valeur seule manque
+            log.warning("%s - %s illisible : %s", self._PDL_ID, nom, inst)
+            return
+        # Les dates restent celles des données, pas celles du jour
+        cible = getattr(self, objet)
+        cible._dateDeb, cible._dateFin = demande.get("deb"), demande.get("fin")
+        self.setDataJsonValue(nom, data)
+        self.setDataJsonValue(f"{nom}_Req", demande)
+
+    def relireCache(self) -> None:
+        """Au démarrage : toutes les valeurs viennent du disque."""
+        for nom, objet in self._ETAPES:
+            self._relire(
+                nom,
+                objet,
+                self.getDataJsonValue(nom),
+                self.getDataRequestJson(nom),
             )
-            # Simple avertissement : pas de message d'erreur sur la carte
+
+    def miseAJour(self) -> None:
+        """La mise à jour du jour : une étape refusée garde sa dernière valeur."""
+        erreur = None
+        quotaAtteint = False
+        echecs = 0  # à la suite : deux, et on laisse Enedis tranquille
+        for nom, objet in self._ETAPES:
+            if nom in self._ETAPES_RTE and not self.hasRte:
+                continue
+            avant, demande = self.getDataJsonValue(nom), self.getDataRequestJson(nom)
+            if quotaAtteint:
+                self._relire(nom, objet, avant, demande)
+                continue
             self._myCalli.setLastAnswer(None)
-
-    def callProduction(self):
-        if self.isProduction():
+            try:
+                getattr(self, nom)()
+                recu = self.getDataJsonValue(nom)
+                if recu is None or self._utilisable(recu):
+                    echecs = 0
+                    continue
+                code = recu.get(API.ERROR_CODE)
+            except Exception as inst:
+                code = inst.args[2] if len(inst.args) > 2 else None
+                if code is None:
+                    log.exception("%s - %s", self._PDL_ID, nom)
+                    code = str(inst)
+                reponse = self._myCalli.getLastAnswer()
+                if isinstance(reponse, dict):
+                    code = reponse.get(API.ERROR_CODE, code)
+            if code in SANS_DONNEE:
+                # Rien à mesurer sur cette période : ce n'est pas une panne
+                log.info("%s - %s : aucune donnée", self._PDL_ID, nom)
+                continue
+            log.warning("%s - %s refusé : %s", self._PDL_ID, nom, code)
+            self._relire(nom, objet, avant, demande)
+            courbe = nom in ("updateDataYesterdayHCHP", "updateLast7DaysDetails")
+            if not courbe:
+                echecs += 1
             if (
-                self.getStatusLastCall()
-                or self.lastMethodCallError == "updateYesterdayProduction"
+                echecs > 1
+                or code in ("UNAVAILABLE", "UNKERROR_TIMEOUT")
+                or (code in RATE_LIMIT_CODES and not courbe)
             ):
-                self.updateYesterdayProduction()
+                quotaAtteint = True
+            if not courbe:
+                erreur = erreur or (nom, code)
+        if erreur:
+            self.lastMethodCall = erreur[0]
+            self.updateErrorLastCall(messages.getMessage(erreur[1]))
+        self.updateStatusLastCall(erreur is None)
+
+    def update(self):
+        if self._forceCallJson:
+            self._forceCallJson = False
+            self.relireCache()
+            self.setDataJsonDefault({})
+            self.setUpdateRealise(True)
+        elif self.getCallPossible():
+            self._nbCall = 0
+            self._niemeAppel += 1
+            self.updateGitVersion()
+            self.updateErrorLastCall("")
+            # Noté avant les appels : un redémarrage au milieu ne recommence pas
             self.updateTimeLastCall()
-            self.updateStatusLastCall(True)
-            log.info("mise à jour effectuee production")
-
-    def callEcoWatt(self):
-        if self.getStatusLastCall() or self.lastMethodCallError == "updateEcoWatt":
-            self.updateEcoWatt()
-        self.updateTimeLastCall()
-        self.updateStatusLastCall(True)
-        log.info("mise à jour effectuee EcoWatt")
-
-    def callTempo(self):
-        if self.getStatusLastCall() or self.lastMethodCallError == "updateTempo":
-            self.updateTempo()
-        self.updateTimeLastCall()
-        self.updateStatusLastCall(True)
-        log.info("mise à jour effectuee Tempo")
-
-    def update(self):  # noqa C901
-        log.info(f"myEnedis ...new update ?? {self._PDL_ID}")
-        if self.contract.isLoaded:
-            if self.getCallPossible():
-                try:
-                    log.info(
-                        "myEnedis(%s) ...%s update lancé,"
-                        " status precedent : %s, lastMethodCall :%s,"
-                        " forcejson :%s",
-                        self.getVersion(),
-                        self.contract.get_PDL_ID(),
-                        self.getStatusLastCall(),
-                        self.lastMethodCallError,
-                        self._forceCallJson,
-                    )
-                    # self.getCallPossible()
-                    self._nbCall = 0
-                    self.updateGitVersion()
-                    self.updateErrorLastCall("")
-                    self.lastMethodCall = ""
-                    self.setUpdateRealise(True)
-                    if (
-                        not self._forceCallJson
-                    ):  # si pas un forcage alors on reset le last call...
-                        self.updateStatusLastCall(True)
-                    try:
-                        self.callConsommation()
-                        self.callProduction()
-                        if self.hasRte:
-                            self.callEcoWatt()
-                            self.callTempo()
-                        if self._forceCallJson:
-                            self._forceCallJson = False
-                            self.setDataJsonDefault({})
-
-                        log.info(
-                            "myEnedis(%s) ... %s update termine,"
-                            " status courant : %s, lastCall :%s, nbCall :%s",
-                            self.getVersion(),
-                            self.contract.get_PDL_ID(),
-                            self.getStatusLastCall(),
-                            self.lastMethodCallError,
-                            self.getNbCall(),
-                        )
-                    except Exception as inst:
-                        # pour eviter de boucler le call en permanence
-                        if self._forceCallJson:
-                            self._forceCallJson = False
-                            self.setDataJsonDefault({})
-                        if inst.args[:2] == (
-                            "call",
-                            "error",
-                        ):  # gestion que c'est pas une erreur de contrat trop recent ?
-                            log.error(
-                                "%s - Erreur call ERROR %s",
-                                self.contract.get_PDL_ID(),
-                                inst,
-                            )
-                            # Erreur lors du call...
-                            self.updateTimeLastCall()
-                            self.updateStatusLastCall(False)
-                            self.updateErrorLastCall(
-                                "{} - {}".format(
-                                    messages.getMessage(inst.args[2]),
-                                    self._myCalli.getLastAnswer(),
-                                )
-                            )
-                            log.error(
-                                "%s - last call : %s",
-                                self.contract.get_PDL_ID(),
-                                self.lastMethodCall,
-                            )
-                            log.error(
-                                "myEnedis ...%s update termine,"
-                                " on retentera plus tard(A1)",
-                                self.contract.get_PDL_ID(),
-                            )
-                        elif inst.args[:2] == (
-                            "call",
-                            "error_user_alert",
-                        ):  # gestion que c'est pas une erreur de contrat trop recent ?
-                            log.error(
-                                "%s - Erreur call ERROR %s",
-                                self.contract.get_PDL_ID(),
-                                inst,
-                            )
-                            # Erreur lors du call...
-                            self.updateTimeLastCall()
-                            self.updateStatusLastCall(False)
-                            self._myCalli.setLastAnswer("Enedis")
-                            self.updateErrorLastCall(
-                                "%s - %s"
-                                % (
-                                    messages.getMessage(inst.args[2]),
-                                    self._myCalli.getLastAnswer(),
-                                )
-                            )
-                            log.error(
-                                "%s - last call : %s",
-                                self.contract.get_PDL_ID(),
-                                self.lastMethodCall,
-                            )
-                            log.error(
-                                "myEnedis ...%s update termine,"
-                                " on retentera plus tard(A2)",
-                                self.contract.get_PDL_ID(),
-                            )
-                        else:
-                            self.updateTimeLastCall()
-                            self.updateStatusLastCall(False)
-                            self.updateErrorLastCall(str(self._myCalli.getLastAnswer()))
-                            log.error(
-                                "%s - last call : %s",
-                                self.contract.get_PDL_ID(),
-                                self.lastMethodCall,
-                            )
-                            log.error(
-                                "myEnedis ...%s update termine,"
-                                " on retentera plus tard(B)",
-                                self.contract.get_PDL_ID(),
-                            )
-                            raise Exception(inst)
-
-                except Exception as inst:
-                    if inst.args == ("call", None):
-                        log.error("*" * 60)
-                        log.error(f"{self.contract.get_PDL_ID()} - Erreur call")
-                        self.updateTimeLastCall()
-                        self.updateStatusLastCall(False)
-                        message = "{} - {}".format(
-                            messages.getMessage(inst.args[2]),
-                            self._myCalli.getLastAnswer(),
-                        )
-                        self.updateErrorLastCall(message)
-                        log.error(
-                            "%s - %s",
-                            self.contract.get_PDL_ID(),
-                            self.lastMethodCall,
-                        )
-                    else:
-                        log.error("-" * 60)
-                        log.error("Erreur inconnue call ERROR %s", inst)
-                        log.error("Erreur last answer %s", inst)
-                        log.error(f"Erreur last call {self.lastMethodCall}")
-                        log.error(f"Erreur last answer {self._myCalli.getLastAnswer()}")
-                        log.error(traceback.format_exc())
-                        log.error("-" * 60)
-                        exc_type, exc_value, exc_traceback = sys.exc_info()
-                        log.warning(sys.exc_info())
-                        self.updateStatusLastCall(False)
-                        self.updateTimeLastCall()
-                        self.updateErrorLastCall(str(inst))
-                        log.error(f"LastMethodCall : {self.lastMethodCall}")
-            else:
-                self.setUpdateRealise(False)
-                # log.info("%s pas d'update trop tot !!!", self.contract.get_PDL_ID())
+            self.setlastCallJson()
+            self.writeDataJson()
+            self.miseAJour()
+            self.setlastCallJson()
+            self.writeDataJson()
+            self.setUpdateRealise(True)
+            self.updateLastUpdate()
         else:
             self.setUpdateRealise(False)
-            log.info(
-                "%s update impossible contrat non trouve!!!", self.contract.get_PDL_ID()
-            )
-        self.updateLastUpdate()
         return True

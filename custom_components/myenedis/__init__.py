@@ -10,6 +10,7 @@ from __future__ import annotations
 import ast
 import logging
 import os
+import shutil
 import traceback
 from datetime import timedelta
 
@@ -71,7 +72,7 @@ async def async_migrate_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         options = v1_to_v2_options(entry)
         for pdl in options[CONF_PDLS]:
             # Le cache contient les réponses (en erreur) de l'ancienne passerelle
-            await hass.async_add_executor_job(_clear_archive, pdl)
+            await hass.async_add_executor_job(_clear_archive, hass, pdl)
         hass.config_entries.async_update_entry(
             entry, data={}, options=options, version=CONFIG_VERSION
         )
@@ -215,20 +216,22 @@ def _remove_unfollowed_devices(hass: HomeAssistant, entry: ConfigEntry) -> None:
             )
 
 
-def _archive_path(pdl: str) -> str:
-    """Répertoire de cache des réponses d'un PDL (gardé par HACS lors des mises
-    à jour : persistent_directory « myEnedis »)."""
-    dir_path = os.path.dirname(os.path.realpath(__file__))
-    path = f"{dir_path}/myEnedis/{pdl}"
+def _archive_path(hass: HomeAssistant, pdl: str) -> str:
+    """Répertoire où les données d'un PDL sont gardées : dans la configuration de
+    Home Assistant, pour survivre à une mise à jour ou à une réinstallation."""
+    path = hass.config.path("myenedis", pdl)
+    ancien = os.path.join(os.path.dirname(os.path.realpath(__file__)), "myEnedis", pdl)
     try:
+        if not os.path.isdir(path) and os.path.isdir(ancien):
+            shutil.copytree(ancien, path)
         os.makedirs(path, exist_ok=True)
     except OSError:
         _LOGGER.error(traceback.format_exc())
     return path
 
 
-def _clear_archive(pdl: str) -> None:
-    path = _archive_path(pdl)
+def _clear_archive(hass: HomeAssistant, pdl: str) -> None:
+    path = _archive_path(hass, pdl)
     for name in os.listdir(path):
         if name.endswith(".json"):
             try:
@@ -296,7 +299,7 @@ class sensorEnedisCoordinator(DataUpdateCoordinator):
             heurescreuses,
         )
 
-        path = _archive_path(code)
+        path = _archive_path(self.hass, code)
         self.clientEnedis = myClientEnedis.myClientEnedis(
             self._token,
             code,

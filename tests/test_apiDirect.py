@@ -314,9 +314,9 @@ def test_full_update_without_tempo_ecowatt(requests_mock, monkeypatch, tmpdir):
     )
 
 
-def test_server_error_retried_within_the_hour(requests_mock, monkeypatch, tmpdir):
-    """Erreur technique Enedis (500) : mise à jour en erreur, retentée une heure
-    plus tard, et non une mise à jour « réussie » sans valeur."""
+def test_server_error_not_retried_the_same_day(requests_mock, monkeypatch, tmpdir):
+    """Erreur technique Enedis (500) : mise à jour en erreur, retentée le
+    lendemain, et non une mise à jour « réussie » sans valeur."""
     for name in ("INITIAL_CALL_DELAY", "NEXT_MIN_CALL_DELAY", "MAX_CALL_DELAY"):
         monkeypatch.setattr(myCall, name, 0)
     monkeypatch.setattr(myCall.myCall, "_MyCallsByPdl", {})
@@ -342,11 +342,11 @@ def test_server_error_retried_within_the_hour(requests_mock, monkeypatch, tmpdir
     myE.getData()
 
     assert myE.getStatusLastCall() is False
-    assert measures.call_count == 1  # arrêt au premier échec
+    assert measures.call_count == 2  # arrêt au deuxième échec
     assert "Erreur technique Enedis" in myE.getErrorLastCall()
     assert myE.getCardErrorLastCall().endswith("(ENEDIS_500-enedis)")
-    assert myE.getCallPossible() is False  # pas avant une heure
-    myE.updateTimeLastCall(datetime.datetime.now() - datetime.timedelta(minutes=61))
+    assert myE.getCallPossible() is False  # pas le même jour
+    myE.updateTimeLastCall(datetime.datetime.now() - datetime.timedelta(days=1))
     assert myE.getCallPossible() is True
 
 
@@ -452,32 +452,6 @@ def test_card_values_without_load_curve_offpeak_contract(
     assert status["dailyweek_cost"] == [-1] * 7
     assert status["yesterday_HCHP"] == "0.000"
     assert status["errorLastCall"] == ""
-
-
-@pytest.mark.parametrize(
-    ("code", "blocks"),
-    [("ENEDIS_RATE_LIMITED", False), ("RATE_LIMITED", False),
-     (apiDirect.SERVER_ERROR, True)],
-)
-def test_optional_load_curve(code, blocks):
-    """Seul un refus faute de quota est ignoré ; toute autre erreur remonte."""
-    myE = myClientEnedis(SECRET, PRM)
-
-    def refused():
-        raise Exception("call", "error", code)
-
-    if blocks:
-        with pytest.raises(Exception, match=code) as err:
-            myE._optionalLoadCurve(refused)
-        assert err.value.args == ("call", "error", code)
-    else:
-        myE._myCalli.setLastAnswer(
-            {"alert_user": True, "description": "Quota", "tag": "enedis",
-             "error_code": code}
-        )
-        myE._optionalLoadCurve(refused)
-        # simple avertissement : la carte n'affiche pas le refus
-        assert myE.getCardErrorLastCall() == ""
 
 
 def test_no_production_does_not_fail_update(requests_mock, monkeypatch, tmpdir):
